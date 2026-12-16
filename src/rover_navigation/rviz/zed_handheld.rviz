@@ -1,0 +1,82 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+    Help Height: 0
+  - Class: rviz_common/Views
+    Name: Views
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Grid
+      Enabled: true
+      Reference Frame: map
+      Cell Size: 1
+      Plane Cell Count: 20
+    - Class: rviz_default_plugins/PointCloud2
+      Name: 3-D map (RTAB-Map)
+      Enabled: true
+      Topic:
+        Value: /cloud_map
+        Durability Policy: Transient Local
+      Size (m): 0.03
+      Style: Flat Squares
+      Color Transformer: RGB8
+    - Class: rviz_default_plugins/Map
+      Name: 2-D map
+      Enabled: false
+      Topic:
+        Value: /vslam_map
+        Durability Policy: Transient Local
+      Alpha: 0.6
+    - Class: rviz_default_plugins/PointCloud2
+      Name: Live depth points
+      Enabled: false
+      Topic:
+        Value: /camera/cloud
+      Size (m): 0.03
+      Style: Flat Squares
+      Color Transformer: AxisColor
+    - Class: rviz_default_plugins/Path
+      Name: Camera path (RTAB-Map, corrected)
+      Enabled: true
+      Topic:
+        Value: /mapPath
+      Color: 255; 200; 0
+      Line Style: Billboards
+      Line Width: 0.02
+    - Class: rviz_default_plugins/TF
+      Name: TF
+      Enabled: true
+      Frames:
+        All Enabled: false
+        map: {Value: true}
+        odom: {Value: true}
+        zed_camera_link: {Value: true}
+      Show Names: true
+      Marker Scale: 0.5
+    - Class: rviz_default_plugins/RobotModel
+      Name: ZED camera
+      Enabled: true
+      Description Source: Topic
+      Description Topic:
+        Value: /zed/robot_description
+    - Class: rviz_default_plugins/Image
+      Name: ZED left image
+      Enabled: true
+      Topic:
+        Value: /zed/zed_node/rgb/color/rect/image
+  Global Options:
+    Fixed Frame: map
+    Background Color: 48; 48; 48
+  Tools:
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Target Frame: zed_camera_link
+      Distance: 4.0
+      Focal Point: {X: 0, Y: 0, Z: 0}
+      Pitch: 0.5
+      Yaw: 3.4

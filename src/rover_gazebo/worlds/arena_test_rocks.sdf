@@ -1,0 +1,109 @@
+<?xml version="1.0"?>
+<!--
+  TEST VARIANT of arena.sdf: 4 extra rocks on the direct routes (test_rock_*), not in any map.
+  Arena world generated from world.STL (SolidWorks export: millimetres, Y-up).
+  ARENA FRAME (world origin): inner corner of the arena at the Construction-Zone corner,
+     x along the 9 m side (towards the Excavation Zone), y along the 5 m side, z up, floor top = 0.
+  Zones (arena frame):
+     Starting zone      x 0.0-2.0  y 3.0-5.0   centre (1.0, 4.0)
+     Construction zone  x 0.0-2.0  y 0.0-1.5   centre (1.0, 0.75)
+     Obstacle zone      x 2.0-6.0
+     Excavation zone    x 6.0-9.0  y 0.0-5.0   centre (7.5, 2.5)
+  The STL mesh is used for visuals; collisions use a ground plane + simple boxes/cylinders
+  measured from the STL (robust contacts with the wheels).
+-->
+<sdf version="1.9">
+  <world name="arena">
+    <physics name="1ms" type="ignored">
+      <max_step_size>0.001</max_step_size>
+      <real_time_factor>1.0</real_time_factor>
+    </physics>
+    <plugin filename="gz-sim-physics-system" name="gz::sim::systems::Physics"/>
+    <plugin filename="gz-sim-user-commands-system" name="gz::sim::systems::UserCommands"/>
+    <plugin filename="gz-sim-scene-broadcaster-system" name="gz::sim::systems::SceneBroadcaster"/>
+    <plugin filename="gz-sim-sensors-system" name="gz::sim::systems::Sensors">
+      <render_engine>ogre2</render_engine>
+    </plugin>
+    <plugin filename="gz-sim-imu-system" name="gz::sim::systems::Imu"/>
+
+    <gravity>0 0 -9.81</gravity>
+    <scene>
+      <ambient>0.6 0.6 0.6 1</ambient>
+      <background>0.7 0.8 0.9 1</background>
+      <shadows>true</shadows>
+    </scene>
+
+    <light type="directional" name="sun">
+      <cast_shadows>true</cast_shadows>
+      <pose>4.5 2.5 10 0 0 0</pose>
+      <diffuse>0.9 0.9 0.9 1</diffuse>
+      <specular>0.2 0.2 0.2 1</specular>
+      <direction>-0.4 0.2 -0.9</direction>
+    </light>
+
+    <!-- Floor (collision only; the STL provides the visual) -->
+    <model name="ground_plane">
+      <static>true</static>
+      <link name="link">
+        <collision name="collision">
+          <geometry><plane><normal>0 0 1</normal><size>40 40</size></plane></geometry>
+          <surface><friction><ode><mu>1.0</mu><mu2>1.0</mu2></ode></friction></surface>
+        </collision>
+        <visual name="outside">
+          <pose>0 0 -0.35 0 0 0</pose>
+          <geometry><plane><normal>0 0 1</normal><size>40 40</size></plane></geometry>
+          <material><ambient>0.4 0.4 0.4 1</ambient><diffuse>0.4 0.4 0.4 1</diffuse></material>
+        </visual>
+      </link>
+    </model>
+
+    <model name="arena">
+      <static>true</static>
+      <link name="mesh">
+        <visual name="arena_mesh">
+          <!-- mm -> m, Y-up -> Z-up (roll +90 deg), shift so arena corner = origin, floor = 0 -->
+          <pose>-1.424 5.1 -0.328 1.5708 0 0</pose>
+          <geometry><mesh><uri>model://arena/meshes/world.STL</uri><scale>0.001 0.001 0.001</scale></mesh></geometry>
+          <material><ambient>0.85 0.8 0.65 1</ambient><diffuse>0.85 0.8 0.65 1</diffuse></material>
+        </visual>
+      </link>
+      <link name="wall_south"><pose>4.5 -0.025 1.048 0 0 0</pose><visual name="tex"><geometry><box><size>9.1 0.052 2.096</size></box></geometry><material><diffuse>1 1 1 1</diffuse><ambient>0.9 0.9 0.9 1</ambient><pbr><metal><albedo_map>model://arena/materials/textures/wall_south.jpg</albedo_map><roughness>0.9</roughness><metalness>0</metalness></metal></pbr></material></visual><collision name="c"><geometry><box><size>9.1 0.05 2.096</size></box></geometry></collision></link>
+      <link name="wall_north"><pose>4.5 5.025 1.048 0 0 0</pose><visual name="tex"><geometry><box><size>9.1 0.052 2.096</size></box></geometry><material><diffuse>1 1 1 1</diffuse><ambient>0.9 0.9 0.9 1</ambient><pbr><metal><albedo_map>model://arena/materials/textures/wall_north.jpg</albedo_map><roughness>0.9</roughness><metalness>0</metalness></metal></pbr></material></visual><collision name="c"><geometry><box><size>9.1 0.05 2.096</size></box></geometry></collision></link>
+      <link name="wall_west"><pose>-0.025 2.5 1.048 0 0 0</pose><visual name="tex"><geometry><box><size>0.052 5.1 2.096</size></box></geometry><material><diffuse>1 1 1 1</diffuse><ambient>0.9 0.9 0.9 1</ambient><pbr><metal><albedo_map>model://arena/materials/textures/wall_west.jpg</albedo_map><roughness>0.9</roughness><metalness>0</metalness></metal></pbr></material></visual><collision name="c"><geometry><box><size>0.05 5.1 2.096</size></box></geometry></collision></link>
+      <link name="wall_east"><pose>9.025 2.5 1.048 0 0 0</pose><visual name="tex"><geometry><box><size>0.052 5.1 2.096</size></box></geometry><material><diffuse>1 1 1 1</diffuse><ambient>0.9 0.9 0.9 1</ambient><pbr><metal><albedo_map>model://arena/materials/textures/wall_east.jpg</albedo_map><roughness>0.9</roughness><metalness>0</metalness></metal></pbr></material></visual><collision name="c"><geometry><box><size>0.05 5.1 2.096</size></box></geometry></collision></link>
+      <link name="rock_0"><pose>2.8501 4.1695 0.173 0 0 0</pose>
+        <visual name="tex"><geometry><cylinder><radius>0.179</radius><length>0.35</length></cylinder></geometry><material><diffuse>1 1 1 1</diffuse><ambient>0.9 0.9 0.9 1</ambient><pbr><metal><albedo_map>model://arena/materials/textures/rock.jpg</albedo_map><roughness>0.95</roughness><metalness>0</metalness></metal></pbr></material></visual><collision name="c"><geometry><cylinder><radius>0.175</radius><length>0.346</length></cylinder></geometry></collision></link>
+      <link name="rock_1"><pose>5.5401 4.4895 0.173 0 0 0</pose>
+        <visual name="tex"><geometry><cylinder><radius>0.179</radius><length>0.35</length></cylinder></geometry><material><diffuse>1 1 1 1</diffuse><ambient>0.9 0.9 0.9 1</ambient><pbr><metal><albedo_map>model://arena/materials/textures/rock.jpg</albedo_map><roughness>0.95</roughness><metalness>0</metalness></metal></pbr></material></visual><collision name="c"><geometry><cylinder><radius>0.175</radius><length>0.346</length></cylinder></geometry></collision></link>
+      <link name="rock_2"><pose>8.6001 4.3895 0.173 0 0 0</pose>
+        <visual name="tex"><geometry><cylinder><radius>0.179</radius><length>0.35</length></cylinder></geometry><material><diffuse>1 1 1 1</diffuse><ambient>0.9 0.9 0.9 1</ambient><pbr><metal><albedo_map>model://arena/materials/textures/rock.jpg</albedo_map><roughness>0.95</roughness><metalness>0</metalness></metal></pbr></material></visual><collision name="c"><geometry><cylinder><radius>0.175</radius><length>0.346</length></cylinder></geometry></collision></link>
+      <link name="rock_3"><pose>7.0701 3.9995 0.173 0 0 0</pose>
+        <visual name="tex"><geometry><cylinder><radius>0.179</radius><length>0.35</length></cylinder></geometry><material><diffuse>1 1 1 1</diffuse><ambient>0.9 0.9 0.9 1</ambient><pbr><metal><albedo_map>model://arena/materials/textures/rock.jpg</albedo_map><roughness>0.95</roughness><metalness>0</metalness></metal></pbr></material></visual><collision name="c"><geometry><cylinder><radius>0.175</radius><length>0.346</length></cylinder></geometry></collision></link>
+      <link name="rock_4"><pose>0.3501 2.2995 0.173 0 0 0</pose>
+        <visual name="tex"><geometry><cylinder><radius>0.179</radius><length>0.35</length></cylinder></geometry><material><diffuse>1 1 1 1</diffuse><ambient>0.9 0.9 0.9 1</ambient><pbr><metal><albedo_map>model://arena/materials/textures/rock.jpg</albedo_map><roughness>0.95</roughness><metalness>0</metalness></metal></pbr></material></visual><collision name="c"><geometry><cylinder><radius>0.175</radius><length>0.346</length></cylinder></geometry></collision></link>
+      <link name="rock_5"><pose>5.1201 1.5095 0.173 0 0 0</pose>
+        <visual name="tex"><geometry><cylinder><radius>0.179</radius><length>0.35</length></cylinder></geometry><material><diffuse>1 1 1 1</diffuse><ambient>0.9 0.9 0.9 1</ambient><pbr><metal><albedo_map>model://arena/materials/textures/rock.jpg</albedo_map><roughness>0.95</roughness><metalness>0</metalness></metal></pbr></material></visual><collision name="c"><geometry><cylinder><radius>0.175</radius><length>0.346</length></cylinder></geometry></collision></link>
+      <link name="rock_6"><pose>3.5901 1.0595 0.173 0 0 0</pose>
+        <visual name="tex"><geometry><cylinder><radius>0.179</radius><length>0.35</length></cylinder></geometry><material><diffuse>1 1 1 1</diffuse><ambient>0.9 0.9 0.9 1</ambient><pbr><metal><albedo_map>model://arena/materials/textures/rock.jpg</albedo_map><roughness>0.95</roughness><metalness>0</metalness></metal></pbr></material></visual><collision name="c"><geometry><cylinder><radius>0.175</radius><length>0.346</length></cylinder></geometry></collision></link>
+      <link name="rock_7"><pose>3.1401 0.6095 0.173 0 0 0</pose>
+        <visual name="tex"><geometry><cylinder><radius>0.179</radius><length>0.35</length></cylinder></geometry><material><diffuse>1 1 1 1</diffuse><ambient>0.9 0.9 0.9 1</ambient><pbr><metal><albedo_map>model://arena/materials/textures/rock.jpg</albedo_map><roughness>0.95</roughness><metalness>0</metalness></metal></pbr></material></visual><collision name="c"><geometry><cylinder><radius>0.175</radius><length>0.346</length></cylinder></geometry></collision></link>
+      <link name="rock_8"><pose>6.9001 0.5495 0.173 0 0 0</pose>
+        <visual name="tex"><geometry><cylinder><radius>0.179</radius><length>0.35</length></cylinder></geometry><material><diffuse>1 1 1 1</diffuse><ambient>0.9 0.9 0.9 1</ambient><pbr><metal><albedo_map>model://arena/materials/textures/rock.jpg</albedo_map><roughness>0.95</roughness><metalness>0</metalness></metal></pbr></material></visual><collision name="c"><geometry><cylinder><radius>0.175</radius><length>0.346</length></cylinder></geometry></collision></link>
+      <!-- TEST: extra rocks placed on the direct routes; they are in NO map (camera must find them) -->
+      <link name="test_rock_0"><pose>4.4 3.2 0.173 0 0 0</pose><visual name="tex"><geometry><cylinder><radius>0.179</radius><length>0.35</length></cylinder></geometry><material><diffuse>1 1 1 1</diffuse><ambient>0.9 0.9 0.9 1</ambient><pbr><metal><albedo_map>model://arena/materials/textures/rock.jpg</albedo_map><roughness>0.95</roughness><metalness>0</metalness></metal></pbr></material></visual><collision name="c"><geometry><cylinder><radius>0.175</radius><length>0.346</length></cylinder></geometry></collision></link>
+      <link name="test_rock_1"><pose>5.8 2.9 0.173 0 0 0</pose><visual name="tex"><geometry><cylinder><radius>0.179</radius><length>0.35</length></cylinder></geometry><material><diffuse>1 1 1 1</diffuse><ambient>0.9 0.9 0.9 1</ambient><pbr><metal><albedo_map>model://arena/materials/textures/rock.jpg</albedo_map><roughness>0.95</roughness><metalness>0</metalness></metal></pbr></material></visual><collision name="c"><geometry><cylinder><radius>0.175</radius><length>0.346</length></cylinder></geometry></collision></link>
+      <link name="test_rock_2"><pose>4.3 2.2 0.173 0 0 0</pose><visual name="tex"><geometry><cylinder><radius>0.179</radius><length>0.35</length></cylinder></geometry><material><diffuse>1 1 1 1</diffuse><ambient>0.9 0.9 0.9 1</ambient><pbr><metal><albedo_map>model://arena/materials/textures/rock.jpg</albedo_map><roughness>0.95</roughness><metalness>0</metalness></metal></pbr></material></visual><collision name="c"><geometry><cylinder><radius>0.175</radius><length>0.346</length></cylinder></geometry></collision></link>
+      <link name="test_rock_3"><pose>2.4 1.6 0.173 0 0 0</pose><visual name="tex"><geometry><cylinder><radius>0.179</radius><length>0.35</length></cylinder></geometry><material><diffuse>1 1 1 1</diffuse><ambient>0.9 0.9 0.9 1</ambient><pbr><metal><albedo_map>model://arena/materials/textures/rock.jpg</albedo_map><roughness>0.95</roughness><metalness>0</metalness></metal></pbr></material></visual><collision name="c"><geometry><cylinder><radius>0.175</radius><length>0.346</length></cylinder></geometry></collision></link>
+      <!-- textured floor (sand, pebbles, tracks): gives the camera features to track for VSLAM -->
+      <link name="floor_texture"><pose>4.5 2.5 0.0005 0 0 0</pose><visual name="v"><geometry><box><size>9.0 5.0 0.001</size></box></geometry><material><diffuse>1 1 1 1</diffuse><ambient>0.9 0.9 0.9 1</ambient><pbr><metal><albedo_map>model://arena/materials/textures/floor_sand.jpg</albedo_map><roughness>0.9</roughness><metalness>0</metalness></metal></pbr></material></visual></link>
+      <link name="starting_zone"><pose>1.0 4.0 0.002 0 0 0</pose><visual name="v"><geometry><box><size>2.0 2.0 0.002</size></box></geometry>
+          <material><ambient>0.6 0.9 0.6 1</ambient><diffuse>0.6 0.9 0.6 1</diffuse><pbr><metal><albedo_map>model://arena/materials/textures/zone_start.jpg</albedo_map><roughness>0.9</roughness><metalness>0</metalness></metal></pbr></material></visual></link>
+      <link name="construction_zone"><pose>1.0 0.75 0.002 0 0 0</pose><visual name="v"><geometry><box><size>2.0 1.5 0.002</size></box></geometry>
+          <material><ambient>0.55 0.6 0.75 1</ambient><diffuse>0.55 0.6 0.75 1</diffuse><pbr><metal><albedo_map>model://arena/materials/textures/zone_construction.jpg</albedo_map><roughness>0.9</roughness><metalness>0</metalness></metal></pbr></material></visual></link>
+      <link name="berm_target"><pose>1.0 0.75 0.004 0 0 0</pose><visual name="v"><geometry><box><size>1.25 0.9 0.002</size></box></geometry>
+          <material><ambient>0.85 0.3 0.3 1</ambient><diffuse>0.85 0.3 0.3 1</diffuse><pbr><metal><albedo_map>model://arena/materials/textures/zone_berm.jpg</albedo_map><roughness>0.9</roughness><metalness>0</metalness></metal></pbr></material></visual></link>
+      <link name="excavation_zone"><pose>7.5 2.5 0.002 0 0 0</pose><visual name="v"><geometry><box><size>3.0 5.0 0.002</size></box></geometry>
+          <material><ambient>0.95 0.75 0.85 1</ambient><diffuse>0.95 0.75 0.85 1</diffuse><pbr><metal><albedo_map>model://arena/materials/textures/zone_excavation.jpg</albedo_map><roughness>0.9</roughness><metalness>0</metalness></metal></pbr></material></visual></link>
+    </model>
+  </world>
+</sdf>

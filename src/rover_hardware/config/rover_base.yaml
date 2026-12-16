@@ -1,0 +1,17 @@
+rover_base:
+  ros__parameters:
+    port: /dev/ttyACM0          # check with:  ls /dev/ttyACM*
+    baud: 115200
+    counts_per_motor_rev: 48.0  # MUST match rover_encoders/config/encoders.yaml
+    gear_ratio: 52.1
+    # ---- CALIBRATION (real rover on the floor) - see HARDWARE_GUIDE.md STEP 8 ----
+    # Real rover drives LESS far than RViz shows -> make wheel_radius SMALLER:
+    #     new wheel_radius = 0.075 x (real distance) / (distance shown by odom_check)
+    # RViz turns MORE than the real rover -> make wheel_separation BIGGER:
+    #     new wheel_separation = 0.52 x (angle shown by odom_check) / (real angle)
+    # After a change: just restart the launch (no rebuild needed with --symlink-install).
+    wheel_radius: 0.075
+    wheel_separation: 0.52
+    max_wheel_speed: 9.84       # rad/s  (94 rpm)
+    cmd_timeout: 0.5
+    publish_tf: true

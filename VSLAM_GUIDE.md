@@ -1,0 +1,206 @@
+# Camera navigation (VSLAM + Nav2) – step by step
+
+Goal: the rover starts in the **Starting zone**, you give it a goal, and it drives to the
+**Excavation zone**, then to the **Construction zone** (2 cycles), avoiding rocks, using only the
+**stereo depth camera** to know where it is.
+
+```
+stereo depth camera ─┬─► visual odometry  "how did I move?"  (tracks floor/wall features ~15x/s)
+                     ├─► RTAB-Map VSLAM    builds the map, recognises places, removes drift
+                     └─► depth points      "where are the obstacles?"
+                                   ▼
+             Nav2: plans a path to the goal and drives around obstacles ──► wheels
+```
+Wheel odometry is only a back-up: a 4-wheel skid-steer rover slides sideways when it turns, so the
+wheels cannot measure turning well. If the camera briefly loses track, the rover keeps moving on
+the wheels and the **VO watchdog** restarts the camera tracking at the current position.
+
+Tested in Gazebo (16-Dec): start → excavation → construction → excavation → construction,
+all 4 arrived inside the zone, ≥ 0.74 m from every rock, camera position error 0.6–6.3 cm.
+
+---------------------------------------------------------------------------------------------------
+## 1. Install (once)
+```bash
+sudo apt update
+sudo apt install -y ros-jazzy-rtabmap-ros ros-jazzy-image-proc ros-jazzy-stereo-image-proc ros-jazzy-pointcloud-to-laserscan
+sudo apt install --only-upgrade -y 'ros-jazzy-*'
+```
+The last line keeps all ROS packages the same version (RTAB-Map crashes with
+`undefined symbol ... diagnostic_updater` if ROS is old). If it says `Unable to connect`, run it again.
+
+## 2. Build (after every code change)
+```bash
+cd ~/rover_ws && colcon build --symlink-install
+```
+
+## 3. Start everything in simulation (Terminal 1)
+```bash
+pkill -f "gz sim"
+source ~/rover_ws/rover_env.sh
+ros2 launch rover_navigation sim_nav.launch.py
+```
+Wait ~25 s. Gazebo and RViz open. In the terminal you should see
+`Managed nodes are active` and lines like `Odom: quality=800` (above ~50 is good).
+
+RViz shows: the arena, the rover, the **camera image**, the **VSLAM map** (grey/black, grows as the
+rover looks around), the **costmaps** (pink/blue = keep away), the **planned path** (blue line).
+
+## 4. Send the rover to a zone (Terminal 2)
+```bash
+source ~/rover_ws/rover_env.sh
+ros2 run rover_navigation go_to_zone excavation
+```
+It prints the distance left every 2 s and finally `>>> ARRIVED at excavation`. Then:
+```bash
+ros2 run rover_navigation go_to_zone construction
+```
+Repeat both for the 2nd cycle. Other goals: `go_to_zone start`, or any arena point `go_to_zone 5.0 2.5`.
+
+**Or click in RViz:** toolbar **2D Goal Pose** → click on the map where the rover should go and drag
+in the direction it should face.
+
+Zone centres are at the top of `src/rover_navigation/rover_navigation/go_to_zone.py`:
+start (1.0, 4.0), excavation (7.5, 2.5), construction (1.0, 0.75) – arena metres.
+
+To stop: Ctrl+C in each terminal.
+
+---------------------------------------------------------------------------------------------------
+## 4b. Arena map (PGM/YAML), voxel blocks, obstacle avoidance
+**The zones never move, but the rocks can.** So the navigation map contains only the **walls**;
+every rock is found live by the depth camera. Obstacle layers follow the "indoor depth camera"
+mode of https://github.com/Sarvesh-Raj-J/ROS-2-Autonomous-Navigation-Indoor-Outdoor (nav2_3d_params.yaml).
+
+* **Arena map** (default) `src/rover_navigation/maps/arena_walls.pgm + .yaml` = walls only.
+  `arena_layout.*` = walls + the rocks of the Gazebo world (only if the rocks are known).
+  Both are made from the Gazebo world:
+  ```bash
+  ros2 run rover_navigation make_arena_map --no-rocks # walls only  (default map)
+  ros2 run rover_navigation make_arena_map            # walls + rocks
+  ```
+* **Zones** are fixed goals in `go_to_zone.py` (start 1.0,4.0 · excavation 7.5,2.5 · construction 1.0,0.75).
+* **Global costmap** = walls map + rocks seen by the camera + keep-away zone. Plans with a 0.48 m
+  circle around the rover's corners, so it never squeezes through gaps narrower than ~1 m.
+* **Obstacles = STVL** (spatio-temporal voxel layer, `ros-jazzy-spatio-temporal-voxel-layer`):
+  5 cm 3-D voxel blocks from the depth camera that **fade out** unless the camera keeps seeing
+  them (local costmap 10 s, global 40 s: `voxel_decay`). So wrong "ghost" obstacles after a
+  moment of bad position disappear by themselves. RViz: **Voxel blocks (depth camera, local)**.
+* **Controller** = Regulated Pure Pursuit + velocity smoother, forward only, 0.25 m/s, 0.5 rad/s.
+  The reference repo's DWB is available as `FollowPathDWB`, but in testing it passed too close to
+  / got stuck on rocks with this 0.66 x 0.68 m rover.
+* `go_to_zone` retries a failed goal up to 3 times.
+* RTAB-Map's own camera map is on `/vslam_map` (RViz display "VSLAM map", off by default).
+
+**Test worlds**
+```bash
+ros2 launch rover_navigation sim_nav.launch.py                               # normal arena
+ros2 launch rover_navigation sim_nav.launch.py world:=arena_test_rocks.sdf   # + 4 extra rocks on the routes
+```
+
+**Test results (16-Dec, Gazebo, walls-only map = rocks unknown to the map)**
+* Normal arena, 2 full cycles: all 4 trips arrived inside the zones (1 needed a retry),
+  ≥ 0.88 m rover-centre to rock, position error 2–26 cm.
+* `arena_test_rocks.sdf` (13 rocks, 4 on the direct routes): before STVL 2-3 of 4 trips failed
+  (ghost obstacles blocked routes). **With STVL: all 4 trips arrived, no retries**, closest pass
+  0.42 m rover-centre to rock (body edge 0.34 m), position error 9-48 cm.
+* Normal arena: tested before STVL (all 4 arrived); not yet re-tested with STVL.
+
+## 4c. Handheld obstacle test with the real ZED 2 (no rover)
+```bash
+source ~/rover_ws/rover_env.sh
+ros2 launch rover_navigation zed_obstacles.launch.py              # voxels fade after 10 s
+ros2 launch rover_navigation zed_obstacles.launch.py voxel_decay:=3.0
+```
+* Hold the ZED **roughly level** (tilt < ~20 deg), any height.
+* **Green points** = floor (found by its shape: level, facing up - `obstacles_detection`).
+* **Coloured voxel blocks** = obstacles; the pink/blue 2-D map around them = what Nav2 avoids.
+* Move an object away or look elsewhere: its blocks fade out. Looking at a bright window (no
+  depth) no longer wipes the map.
+* Runs the ZED at 15 fps and WITHOUT RTAB-Map mapping: at 30 fps + mapping the laptop was
+  overloaded, the camera position arrived up to 1.4 s late and the costmap glitched.
+
+## 4d. AUTONOMOUS MISSION (runs until you press Ctrl+C)
+```bash
+# terminal 1
+source ~/rover_ws/rover_env.sh
+ros2 launch rover_navigation sim_nav.launch.py
+# terminal 2 (after "Managed nodes are active")
+source ~/rover_ws/rover_env.sh
+ros2 run rover_navigation mission                     # cycles until you press Ctrl+C
+ros2 run rover_navigation mission --ros-args -p dig_time:=8.0 -p dump_time:=8.0 -p run_time:=600.0
+```
+* One cycle: drive to EXCAVATION -> actuator EXTEND (dig) -> drive to CONSTRUCTION -> actuator
+  RETRACT (dump). Repeats for ever.
+* **Ctrl+C** in terminal 2: the current drive is cancelled (rover stops), actuator gets "stop",
+  summary printed. `run_time` (s) > 0 adds an automatic limit that never starts a cycle that
+  cannot be finished.
+* Actuator commands: `/actuator/command` (std_msgs/String: extend / retract / stop) - the
+  Arduino side is not built yet.
+* **Transparent arena walls:** the depth camera sees through them, so the walls come only from
+  the walls map, in BOTH costmaps (planning and the close-range collision check).
+  `wall_matching:=true` (match the camera to the walls map) is therefore OFF; it is only for
+  solid walls (and even then it did worse in testing: 4 cycles vs 5).
+
+Test 16-Dec (Gazebo, normal arena, walls-only map, walls in both costmaps, run_time 600):
+**5 cycles** (95-108 s each), rocks >= 0.88 m away, final position error 1.4 cm.
+Ctrl+C stop verified in Gazebo: rover driving at 0.25 m/s -> 0.00 m/s, summary printed.
+(SIGTERM, e.g. `kill`, stops it the same way.)
+
+## 5. Settings you may want to change
+| What | File | Setting |
+|---|---|---|
+| Driving speed | `src/rover_navigation/config/nav2_params.yaml` | `FollowPath.desired_linear_vel: 0.25` + `velocity_smoother.max_velocity` (m/s) |
+| Turning speed | same | `rotate_to_heading_angular_vel: 0.5` + `velocity_smoother.max_velocity` (rad/s) |
+| Distance kept from obstacles | same | `inflation_radius` (local 0.8, global 1.0) + global `robot_radius: 0.48` |
+| "Arrived" tolerance | same | `xy_goal_tolerance: 0.3` (m) |
+| Rover outline | same | `footprint` (both costmaps) – measure the real rover |
+| Zone positions | `go_to_zone.py` | `ZONES = {...}` |
+| Keep the map between runs | launch with | `new_map:=false` (map is saved in `~/.ros/rover_vslam.db`) |
+
+## 6. Files
+| File | What it does |
+|---|---|
+| `rover_navigation/launch/sim_nav.launch.py` | everything in one command (Gazebo + VSLAM + Nav2 + RViz) |
+| `rover_navigation/launch/vslam.launch.py` | camera → visual odometry + RTAB-Map + obstacle points + watchdog |
+| `rover_navigation/launch/navigation.launch.py` | Nav2 (planner, controller, recoveries) |
+| `rover_navigation/config/nav2_params.yaml` | Nav2 settings |
+| `rover_navigation/config/navigate_rover.xml` | Nav2 behaviour without "back up" (camera cannot see behind) |
+| `rover_navigation/rover_navigation/go_to_zone.py` | `go_to_zone excavation / construction / start` |
+| `rover_navigation/rover_navigation/vo_watchdog.py` | restarts camera tracking if it gets lost |
+| `rover_gazebo/launch/sim.launch.py slam:=true` | simulation in VSLAM mode (used by sim_nav) |
+
+## 7. Troubleshooting
+| Problem | Fix |
+|---|---|
+| `undefined symbol ... diagnostic_updater` / `fastcdr` | step 1, last line (update ROS) |
+| `ANOTHER GAZEBO` / rover does not move | `pkill -f "gz sim"` and start again |
+| `Odom: quality=0` for a long time | camera sees nothing to track (blank wall, covered lens); the watchdog restarts it after 1 s |
+| `go_to_zone`: `no TF map <- world` | the launch in Terminal 1 is not running (or not finished starting) |
+| Rover stops and turns on the spot | normal recovery: it clears the map and looks around, then continues |
+
+## 8. Real camera: ZED 2 handheld test (no rover needed)
+Camera: **Stereolabs ZED 2** (`lsusb`: `2b03:f780 STEREOLABS ZED 2`), plug it into a **USB 3** port.
+Installed (16-Dec): NVIDIA driver 595 (RTX 2050), **ZED SDK 5.6.1** (`/usr/local/zed`), CUDA 12.9,
+ZED ROS 2 driver v5.6.1 in its own workspace `~/zed_ws` (loaded by `rover_env.sh`).
+
+```bash
+source ~/rover_ws/rover_env.sh
+ros2 launch rover_navigation zed_handheld.launch.py
+```
+The FIRST start takes several minutes (the ZED SDK optimises its AI depth model for the GPU).
+Then hold the ZED and walk **slowly** around the room: RViz shows the camera image, the
+3-D map in the real colours of the room (`/cloud_map`) and the yellow camera path (`/mapPath`). Walk back to the start: RTAB-Map
+recognises the place and snaps the map together.
+
+  ZED node (GPU): colour image + depth + visual-INERTIAL odometry (camera + IMU)  ->  TF odom -> zed_camera_link
+  RTAB-Map:       map, place recognition, drift removal                          ->  TF map -> odom
+
+If the GPU stops working after a kernel update (`nvidia-smi` fails):
+```bash
+sudo apt install -y linux-modules-nvidia-595-open-generic-hwe-24.04 nvidia-driver-595-open
+```
+then reboot.
+
+## 9. Real rover – next steps
+Camera: **Stereolabs ZED 2** (`lsusb`: `2b03:f780 STEREOLABS ZED 2`).
+Still to do: camera driver (ZED SDK needs the NVIDIA GPU working), mount position of the camera in
+the URDF, `rover_base` odometry frame `wheel_odom`, and a `real_nav.launch.py`.

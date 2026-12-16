@@ -1,0 +1,44 @@
+# VSLAM navigation (rover_navigation): same as controllers.yaml, but the wheel odometry is published
+# in its own frame 'wheel_odom'. Visual odometry corrects it:  map -> odom -> wheel_odom -> base_footprint
+# (a skid-steer rover slides sideways when turning, so wheels alone cannot measure turning well;
+#  if the camera briefly loses track, the rover still moves with the wheel odometry).
+# Used by: ros2 launch rover_gazebo sim.launch.py slam:=true
+controller_manager:
+  ros__parameters:
+    update_rate: 100  # Hz
+    use_sim_time: true
+
+    joint_state_broadcaster:
+      type: joint_state_broadcaster/JointStateBroadcaster
+
+    diff_drive_controller:
+      type: diff_drive_controller/DiffDriveController
+
+diff_drive_controller:
+  ros__parameters:
+    use_sim_time: true
+    # 4-wheel skid steer: both wheels of a side get the same command (one BTS driver per side)
+    left_wheel_names: ["left_front_wheel_joint", "left_back_wheel_joint"]
+    right_wheel_names: ["right_front_wheel_joint", "right_back_wheel_joint"]
+
+    wheel_separation: 0.52   # m, centre-to-centre of left/right wheels (from CAD)
+    wheel_radius: 0.075      # m
+    # Skid steering turns slower than an ideal diff drive; tune this on the real robot
+    wheel_separation_multiplier: 1.0
+
+    base_frame_id: base_footprint
+    odom_frame_id: wheel_odom
+    enable_odom_tf: true
+    publish_rate: 50.0
+    cmd_vel_timeout: 0.5
+    open_loop: false
+    position_feedback: true
+
+    pose_covariance_diagonal: [0.001, 0.001, 1000000.0, 1000000.0, 1000000.0, 0.01]
+    twist_covariance_diagonal: [0.001, 0.001, 1000000.0, 1000000.0, 1000000.0, 0.01]
+
+    # Motor limit: 94 rpm * 2*pi/60 * 0.075 m = 0.738 m/s
+    linear.x.max_velocity: 0.7
+    linear.x.max_acceleration: 1.0
+    angular.z.max_velocity: 2.0
+    angular.z.max_acceleration: 3.0

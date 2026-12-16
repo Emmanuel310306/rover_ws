@@ -1,0 +1,7 @@
+# Overrides for the ZED 2 driver (zed_wrapper) used by rover_navigation launch files.
+# 15 fps instead of 30: halves the load on the laptop, so the camera position (TF) is not
+# published late (at 30 fps with mapping running it lagged up to 1.4 s -> glitchy costmap).
+/**:
+  ros__parameters:
+    general:
+      grab_frame_rate: 15

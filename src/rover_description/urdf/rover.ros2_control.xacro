@@ -1,0 +1,35 @@
+<?xml version="1.0"?>
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <!-- 4 DC motors (2x BTS7960 drivers: one per side). In simulation each wheel is a
+       velocity-controlled joint; on the real robot this block will later be replaced by
+       a hardware interface that talks to the motor-driver microcontroller. -->
+  <ros2_control name="RoverDrive" type="system">
+    <hardware>
+      <plugin>gz_ros2_control/GazeboSimSystem</plugin>
+    </hardware>
+
+    <xacro:macro name="wheel_iface" params="joint">
+      <joint name="${joint}">
+        <command_interface name="velocity">
+          <param name="min">-9.84</param>
+          <param name="max">9.84</param>
+        </command_interface>
+        <state_interface name="position"/>
+        <state_interface name="velocity"/>
+      </joint>
+    </xacro:macro>
+
+    <xacro:wheel_iface joint="left_front_wheel_joint"/>
+    <xacro:wheel_iface joint="left_back_wheel_joint"/>
+    <xacro:wheel_iface joint="right_front_wheel_joint"/>
+    <xacro:wheel_iface joint="right_back_wheel_joint"/>
+  </ros2_control>
+
+  <gazebo>
+    <plugin filename="gz_ros2_control-system" name="gz_ros2_control::GazeboSimROS2ControlPlugin">
+      <parameters>$(arg controllers_file)</parameters>
+    </plugin>
+  </gazebo>
+
+</robot>

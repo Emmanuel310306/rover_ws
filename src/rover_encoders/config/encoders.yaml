@@ -1,0 +1,15 @@
+# Shared by encoder_sim (simulation) and encoder_monitor (sim + real robot)
+/**:
+  ros__parameters:
+    # SCX3530 magnetic encoder on the PG28M395 motor shaft.
+    # Counts per MOTOR-shaft revolution in x4 quadrature (both edges of A and B).
+    # VERIFY on the real motor: turn the wheel exactly 1 revolution by hand and read the count,
+    # then set counts_per_motor_rev = counts_per_wheel_rev / gear_ratio.
+    counts_per_motor_rev: 48.0
+    gear_ratio: 52.1          # 52.1:1 planetary gearbox
+    wheel_radius: 0.075       # m
+    left_joint: left_front_wheel_joint     # encoders are on the FRONT wheels
+    right_joint: right_front_wheel_joint
+    publish_rate: 50.0        # Hz (encoder_sim)
+    display_rate: 10.0        # Hz (encoder_monitor RViz text)
+    marker_frame: base_footprint

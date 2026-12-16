@@ -1,0 +1,105 @@
+<?xml version="1.0"?>
+<!--
+  Stereo camera (two synchronised RGB cameras on the bar at the top-front of the rover).
+
+  Frames (REP-103/105):
+    camera_link                 centre of the stereo bar, x forward, y left, z up
+    camera_left_link / _right   each lens, +/- baseline/2 along y
+    camera_*_optical_frame      z forward, x right, y down  (image frames)
+
+  Gazebo topics -> ROS (via rover_gazebo/config/gz_bridge.yaml):
+    /stereo/left/image_raw   /stereo/left/camera_info
+    /stereo/right/image_raw  /stereo/right/camera_info
+    /stereo/depth/image_raw  (32FC1, metres, aligned with the LEFT image - like a real stereo
+                              depth camera such as ZED / RealSense / OAK-D outputs)
+  The LEFT eye is simulated as an RGB-D sensor (colour + depth), the RIGHT eye as a plain camera.
+
+  Adjust the properties below to match the real stereo camera
+  (baseline, field of view, resolution, frame rate).
+-->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <xacro:property name="stereo_baseline" value="0.06"/>   <!-- m, distance between lenses -->
+  <xacro:property name="stereo_hfov"     value="1.2"/>    <!-- rad (~69 deg) -->
+  <xacro:property name="stereo_width"    value="640"/>
+  <xacro:property name="stereo_height"   value="480"/>
+  <xacro:property name="stereo_rate"     value="15"/>     <!-- Hz -->
+  <xacro:property name="camera_pitch"    value="0.0"/>    <!-- rad, + = tilted down -->
+
+  <!-- Front face of the camera bar measured from the CAD mesh:
+       0.175 m ahead of the axles, 0.487 m above the axles (0.562 m above the ground) -->
+  <link name="camera_link"/>
+  <joint name="camera_link_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="camera_link"/>
+    <origin xyz="0.175 0.002 0.487" rpy="0 ${camera_pitch} 0"/>
+  </joint>
+
+  <xacro:macro name="stereo_eye" params="side y sensor_type topic">
+    <link name="camera_${side}_link"/>
+    <joint name="camera_${side}_joint" type="fixed">
+      <parent link="camera_link"/>
+      <child link="camera_${side}_link"/>
+      <origin xyz="0 ${y} 0" rpy="0 0 0"/>
+    </joint>
+
+    <link name="camera_${side}_optical_frame"/>
+    <joint name="camera_${side}_optical_joint" type="fixed">
+      <parent link="camera_${side}_link"/>
+      <child link="camera_${side}_optical_frame"/>
+      <origin xyz="0 0 0" rpy="${-pi/2} 0 ${-pi/2}"/>
+    </joint>
+
+    <gazebo reference="camera_${side}_link">
+      <sensor name="stereo_${side}" type="${sensor_type}">
+        <always_on>true</always_on>
+        <visualize>true</visualize>
+        <update_rate>${stereo_rate}</update_rate>
+        <topic>${topic}</topic>
+        <gz_frame_id>camera_${side}_optical_frame</gz_frame_id>
+        <camera name="stereo_${side}">
+          <horizontal_fov>${stereo_hfov}</horizontal_fov>
+          <image>
+            <width>${stereo_width}</width>
+            <height>${stereo_height}</height>
+            <format>R8G8B8</format>
+          </image>
+          <clip>
+            <near>0.05</near>
+            <far>20.0</far>
+          </clip>
+          <depth_camera>
+            <clip>
+              <near>0.2</near>
+              <far>8.0</far>
+            </clip>
+          </depth_camera>
+          <noise>
+            <type>gaussian</type>
+            <mean>0.0</mean>
+            <stddev>0.007</stddev>
+          </noise>
+          <optical_frame_id>camera_${side}_optical_frame</optical_frame_id>
+        </camera>
+      </sensor>
+    </gazebo>
+  </xacro:macro>
+
+  <!-- rgbd_camera publishes <topic>/image, /depth_image, /points, /camera_info -->
+  <xacro:stereo_eye side="left"  y="${stereo_baseline/2}"  sensor_type="rgbd_camera" topic="stereo/left"/>
+  <xacro:stereo_eye side="right" y="${-stereo_baseline/2}" sensor_type="camera" topic="stereo/right/image_raw"/>
+
+  <!-- Ground-truth pose of the rover from Gazebo (for checking the encoders / odometry only;
+       does not exist on the real robot). Bridged to /ground_truth/odom. -->
+  <gazebo>
+    <plugin filename="gz-sim-odometry-publisher-system" name="gz::sim::systems::OdometryPublisher">
+      <odom_frame>world</odom_frame>
+      <robot_base_frame>base_footprint</robot_base_frame>
+      <odom_publish_frequency>30</odom_publish_frequency>
+      <odom_topic>/model/rover/ground_truth</odom_topic>
+      <tf_topic>/model/rover/ground_truth_tf</tf_topic>
+      <dimensions>3</dimensions>
+    </plugin>
+  </gazebo>
+
+</robot>

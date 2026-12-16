@@ -1,0 +1,41 @@
+# Gazebo <-> ROS 2 topic bridge
+- ros_topic_name: "/clock"
+  gz_topic_name: "/clock"
+  ros_type_name: "rosgraph_msgs/msg/Clock"
+  gz_type_name: "gz.msgs.Clock"
+  direction: GZ_TO_ROS
+
+# ---- Stereo camera ----
+# left eye = RGB-D sensor (colour + depth, like a real stereo depth camera)
+- ros_topic_name: "/stereo/left/image_raw"
+  gz_topic_name: "/stereo/left/image"
+  ros_type_name: "sensor_msgs/msg/Image"
+  gz_type_name: "gz.msgs.Image"
+  direction: GZ_TO_ROS
+- ros_topic_name: "/stereo/left/camera_info"
+  gz_topic_name: "/stereo/left/camera_info"
+  ros_type_name: "sensor_msgs/msg/CameraInfo"
+  gz_type_name: "gz.msgs.CameraInfo"
+  direction: GZ_TO_ROS
+- ros_topic_name: "/stereo/depth/image_raw"
+  gz_topic_name: "/stereo/left/depth_image"
+  ros_type_name: "sensor_msgs/msg/Image"
+  gz_type_name: "gz.msgs.Image"
+  direction: GZ_TO_ROS
+- ros_topic_name: "/stereo/right/image_raw"
+  gz_topic_name: "/stereo/right/image_raw"
+  ros_type_name: "sensor_msgs/msg/Image"
+  gz_type_name: "gz.msgs.Image"
+  direction: GZ_TO_ROS
+- ros_topic_name: "/stereo/right/camera_info"
+  gz_topic_name: "/stereo/right/camera_info"
+  ros_type_name: "sensor_msgs/msg/CameraInfo"
+  gz_type_name: "gz.msgs.CameraInfo"
+  direction: GZ_TO_ROS
+
+# ---- Ground truth (simulation only, for checking encoders/odometry) ----
+- ros_topic_name: "/ground_truth/odom"
+  gz_topic_name: "/model/rover/ground_truth"
+  ros_type_name: "nav_msgs/msg/Odometry"
+  gz_type_name: "gz.msgs.Odometry"
+  direction: GZ_TO_ROS

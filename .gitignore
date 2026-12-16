@@ -1,0 +1,17 @@
+# colcon build output
+build/
+install/
+log/
+# python
+__pycache__/
+*.pyc
+# editors / OS
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+# RTAB-Map databases (maps saved at run time)
+*.db
+# third-party ZED ROS 2 driver (has its own git repo; see README)
+src/zed-ros2-wrapper/

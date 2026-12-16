@@ -1,0 +1,312 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- This URDF was automatically created by SolidWorks to URDF Exporter! Originally created by Stephen Brawner (brawner@gmail.com) 
+     Commit Version: 1.6.0-4-g7f85cfe  Build Version: 1.6.7995.38578
+     For more information, please see http://wiki.ros.org/sw_urdf_exporter -->
+<robot
+  name="Assem1.SLDASM">
+  <link
+    name="base_link">
+    <inertial>
+      <origin
+        xyz="-1.63301031418857E-17 0.922857569151792 -0.0142432497177267"
+        rpy="0 0 0" />
+      <mass
+        value="2.97439991072474" />
+      <inertia
+        ixx="0.0360385438440586"
+        ixy="4.79056490972594E-09"
+        ixz="-4.79056490455698E-09"
+        iyy="0.0385067330652366"
+        iyz="0.0018503234042553"
+        izz="0.0137206570151008" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://Assem1.SLDASM/meshes/base_link.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://Assem1.SLDASM/meshes/base_link.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <link
+    name="left_front_wheel">
+    <inertial>
+      <origin
+        xyz="-1.11022302462516E-16 0 0.0351367557269088"
+        rpy="0 0 0" />
+      <mass
+        value="0.418830849391283" />
+      <inertia
+        ixx="0.00107107177094106"
+        ixy="-8.13151629364128E-20"
+        ixz="1.9872384232999E-19"
+        iyy="0.00107107177094106"
+        iyz="-2.55612315084925E-19"
+        izz="0.00178963878825642" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://Assem1.SLDASM/meshes/left_front_wheel.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://Assem1.SLDASM/meshes/left_front_wheel.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="left_front_wheel.joint"
+    type="continuous">
+    <origin
+      xyz="-0.221 0.22125 0.75903"
+      rpy="1.5708 0.4683 -1.5708" />
+    <parent
+      link="base_link" />
+    <child
+      link="left_front_wheel" />
+    <axis
+      xyz="0 0 1" />
+  </joint>
+  <link
+    name="right_front_wheel">
+    <inertial>
+      <origin
+        xyz="2.77555756156289E-17 -1.11022302462516E-16 0.0351367557269086"
+        rpy="0 0 0" />
+      <mass
+        value="0.418830849391283" />
+      <inertia
+        ixx="0.00107107177094106"
+        ixy="-1.89735380184963E-19"
+        ixz="-2.43758522493456E-20"
+        iyy="0.00107107177094106"
+        iyz="-4.91615957969402E-19"
+        izz="0.00178963878825642" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://Assem1.SLDASM/meshes/right_front_wheel.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://Assem1.SLDASM/meshes/right_front_wheel.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="right_front_wheel_joint"
+    type="continuous">
+    <origin
+      xyz="0.221 0.22125 0.75903"
+      rpy="-1.5708 -0.15996 -1.5708" />
+    <parent
+      link="base_link" />
+    <child
+      link="right_front_wheel" />
+    <axis
+      xyz="0 0 1" />
+  </joint>
+  <link
+    name="left_back_wheel">
+    <inertial>
+      <origin
+        xyz="2.4980018054066E-16 -2.22044604925031E-16 0.0351367557269088"
+        rpy="0 0 0" />
+      <mass
+        value="0.418830849391283" />
+      <inertia
+        ixx="0.00107107177094106"
+        ixy="-1.62630325872826E-19"
+        ixz="-2.36982047031419E-19"
+        iyy="0.00107107177094106"
+        iyz="-2.07457698779115E-19"
+        izz="0.00178963878825642" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://Assem1.SLDASM/meshes/left_back_wheel.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://Assem1.SLDASM/meshes/left_back_wheel.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="left_back_wheel_joint"
+    type="continuous">
+    <origin
+      xyz="-0.221 -0.22125 0.75903"
+      rpy="1.5708 0.40754 -1.5708" />
+    <parent
+      link="base_link" />
+    <child
+      link="left_back_wheel" />
+    <axis
+      xyz="0 0 1" />
+  </joint>
+  <link
+    name="right_back_wheel">
+    <inertial>
+      <origin
+        xyz="0 0 0.0351367557269087"
+        rpy="0 0 0" />
+      <mass
+        value="0.418830849391283" />
+      <inertia
+        ixx="0.00107107177094106"
+        ixy="1.0842021724855E-19"
+        ixz="1.99467754433063E-19"
+        iyy="0.00107107177094106"
+        iyz="5.62523350142822E-19"
+        izz="0.00178963878825642" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://Assem1.SLDASM/meshes/right_back_wheel.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="0.792156862745098 0.819607843137255 0.933333333333333 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://Assem1.SLDASM/meshes/right_back_wheel.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="right_back_wheel_joint"
+    type="continuous">
+    <origin
+      xyz="0.221 -0.22125 0.75903"
+      rpy="1.5708 -0.79888 1.5708" />
+    <parent
+      link="base_link" />
+    <child
+      link="right_back_wheel" />
+    <axis
+      xyz="0 0 1" />
+  </joint>
+  <link
+    name="camera_link">
+    <inertial>
+      <origin
+        xyz="0.039697216109742 -0.00043900592305457 -0.0334511755122364"
+        rpy="0 0 0" />
+      <mass
+        value="0.0290898913414252" />
+      <inertia
+        ixx="1.9246202216684E-06"
+        ixy="1.7394989257025E-10"
+        ixz="-1.57399447019378E-07"
+        iyy="1.71767030546978E-05"
+        iyz="-2.63480124396889E-10"
+        izz="1.69670654022706E-05" />
+    </inertial>
+    <visual>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://Assem1.SLDASM/meshes/camera_link.STL" />
+      </geometry>
+      <material
+        name="">
+        <color
+          rgba="0.925490196078431 0.945098039215686 0.937254901960784 1" />
+      </material>
+    </visual>
+    <collision>
+      <origin
+        xyz="0 0 0"
+        rpy="0 0 0" />
+      <geometry>
+        <mesh
+          filename="package://Assem1.SLDASM/meshes/camera_link.STL" />
+      </geometry>
+    </collision>
+  </link>
+  <joint
+    name="camera joint"
+    type="fixed">
+    <origin
+      xyz="0.040811 0.19876 1.2457"
+      rpy="1.5708 0 3.1416" />
+    <parent
+      link="base_link" />
+    <child
+      link="camera_link" />
+    <axis
+      xyz="0 0 0" />
+  </joint>
+</robot>

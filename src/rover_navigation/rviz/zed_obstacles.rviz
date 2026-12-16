@@ -1,0 +1,75 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+    Help Height: 0
+  - Class: rviz_common/Views
+    Name: Views
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Grid
+      Enabled: true
+      Reference Frame: odom
+      Cell Size: 1
+      Plane Cell Count: 16
+    - Class: rviz_default_plugins/Map
+      Name: Costmap (what Nav2 would avoid)
+      Enabled: true
+      Topic:
+        Value: /handheld/costmap
+      Alpha: 0.5
+      Color Scheme: costmap
+    - Class: rviz_default_plugins/PointCloud2
+      Name: Voxel blocks (STVL, fade out)
+      Enabled: true
+      Topic:
+        Value: /handheld/voxel_grid
+      Style: Boxes
+      Size (m): 0.05
+      Color Transformer: AxisColor
+      Axis: Z
+      Decay Time: 0
+    - Class: rviz_default_plugins/PointCloud2
+      Name: Floor (detected ground)
+      Enabled: true
+      Topic:
+        Value: /camera/ground
+      Size (m): 0.02
+      Style: Flat Squares
+      Color Transformer: FlatColor
+      Color: 0; 200; 0
+      Decay Time: 0
+    - Class: rviz_default_plugins/PointCloud2
+      Name: Live depth points
+      Enabled: false
+      Topic:
+        Value: /camera/cloud
+      Size (m): 0.02
+      Style: Flat Squares
+      Color Transformer: AxisColor
+    - Class: rviz_default_plugins/RobotModel
+      Name: ZED camera
+      Enabled: true
+      Description Source: Topic
+      Description Topic:
+        Value: /zed/robot_description
+    - Class: rviz_default_plugins/Image
+      Name: ZED left image
+      Enabled: true
+      Topic:
+        Value: /zed/zed_node/rgb/color/rect/image
+  Global Options:
+    Fixed Frame: odom
+    Background Color: 48; 48; 48
+  Tools:
+    - Class: rviz_default_plugins/MoveCamera
+    - Class: rviz_default_plugins/Select
+  Views:
+    Current:
+      Class: rviz_default_plugins/Orbit
+      Target Frame: zed_camera_link
+      Distance: 5.0
+      Focal Point: {X: 1.0, Y: 0, Z: 0}
+      Pitch: 0.6
+      Yaw: 3.4

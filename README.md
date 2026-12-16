@@ -1,0 +1,84 @@
+# Excavation Rover – ROS 2 Jazzy + Gazebo Harmonic
+
+Autonomous excavation rover: starts in the Starting zone (always facing the Excavation zone) and
+repeats **Excavation zone → actuator EXTEND (dig) → Construction zone → actuator RETRACT (dump)**
+until the operator stops it (Ctrl+C after the 10-minute run).
+Localization and obstacle avoidance use a **stereo depth camera (Stereolabs ZED 2)**:
+camera VSLAM (RTAB-Map) + Nav2, rocks detected live as decaying 3-D voxels (STVL),
+transparent arena walls taken from a fixed walls map.
+
+## Quick start (simulation)
+```bash
+cd ~/rover_ws && colcon build --symlink-install
+source ~/rover_ws/rover_env.sh
+ros2 launch rover_navigation sim_nav.launch.py          # Gazebo + VSLAM + Nav2 + RViz
+# 2nd terminal (source rover_env.sh first):
+ros2 run rover_navigation mission                       # autonomous cycles, Ctrl+C stops the rover
+ros2 run rover_navigation go_to_zone excavation         # or one goal by hand
+```
+Full step-by-step guides: **[VSLAM_GUIDE.md](VSLAM_GUIDE.md)** (camera navigation, mission, ZED 2)
+and **[HARDWARE_GUIDE.md](HARDWARE_GUIDE.md)** (Arduino Mega, BTS7960 drivers, encoders, digital twin).
+
+## Packages
+| package | what |
+|---|---|
+| `rover_description` | URDF/xacro of the SolidWorks model, meshes, ros2_control (4 wheels), stereo/RGB-D camera, controller configs |
+| `rover_gazebo` | Arena world from `world.STL` (+ test world with extra rocks), textures, `sim.launch.py`, arena markers |
+| `rover_encoders` | `encoder_sim`, `encoder_monitor` (counts → rpm / distance / RViz text), `encoder_check` |
+| `rover_hardware` | `rover_base` (laptop ↔ Arduino Mega serial bridge, odometry), digital twin (`twin.launch.py`), `odom_check` |
+| `rover_navigation` | VSLAM (`vslam.launch.py`), Nav2 (`navigation.launch.py`, `nav2_params.yaml`), `sim_nav.launch.py`, `mission`, `go_to_zone`, `vo_watchdog`, `make_arena_map`, arena maps, ZED 2 handheld tests |
+| `firmware/` | Arduino Mega sketches: `rover_base.ino` (ROS bridge, wheel PID) and test sketches |
+
+Not in this repository: the ZED ROS 2 driver (build `stereolabs/zed-ros2-wrapper` v5.6.1 in `~/zed_ws`,
+needs the ZED SDK 5.6.1 + CUDA).
+
+## Arena frame (= Gazebo world frame)
+Origin = inner arena corner at the Construction Zone, x along 9 m, y along 5 m, floor z = 0.
+
+| zone | x [m] | y [m] | centre |
+|---|---|---|---|
+| Starting | 0 – 2 | 3 – 5 | **(1.0, 4.0)** ← rover spawns here, facing +x |
+| Construction | 0 – 2 | 0 – 1.5 | (1.0, 0.75) |
+| Obstacle | 2 – 6 | 0 – 5 | |
+| Excavation | 6 – 9 | 0 – 5 | (7.5, 2.5) |
+
+## Manual driving (Step 1)
+```bash
+cd ~/rover_ws && colcon build --symlink-install
+source ~/rover_ws/rover_env.sh          # every new terminal
+ros2 launch rover_gazebo sim.launch.py  # Gazebo + RViz, rover at Starting-zone centre
+```
+Drive the motors (2nd terminal, after `source ~/rover_ws/rover_env.sh`):
+```bash
+ros2 run teleop_twist_keyboard teleop_twist_keyboard --ros-args \
+  -p stamped:=true -r cmd_vel:=/diff_drive_controller/cmd_vel
+```
+Encoder values: text above the front wheels in RViz, or
+```bash
+ros2 topic echo /encoders/left/ticks
+ros2 run rqt_plot rqt_plot /encoders/left/rpm/data /encoders/right/rpm/data
+```
+
+## Encoder topics (same on simulation and real robot)
+| topic | type | meaning |
+|---|---|---|
+| `/encoders/{left,right}/ticks` | `std_msgs/Int64` | cumulative signed counts, + = forward |
+| `/encoders/{left,right}/rpm` | `std_msgs/Float64` | wheel (gearbox output) rpm |
+| `/encoders/{left,right}/distance` | `std_msgs/Float64` | metres travelled |
+| `/encoders/markers` | `MarkerArray` | RViz text |
+
+Counts per wheel revolution = `counts_per_motor_rev` × `gear_ratio` = 48 × 52.1 = 2500.8
+(edit `rover_encoders/config/encoders.yaml` after measuring the real encoder).
+
+## Step 2 – Stereo camera + checking
+Stereo camera: `rover_description/urdf/rover.stereo_camera.xacro` (baseline 6 cm, 640x480, HFOV 1.2 rad, 15 Hz,
+mounted 0.562 m above ground). Topics: `/stereo/{left,right}/image_raw`, `/stereo/{left,right}/camera_info`,
+frames `camera_{left,right}_optical_frame`.
+
+Simulation-only ground truth: `/ground_truth/odom` (green arrows in RViz).
+
+Automatic encoder test (drives 1 m straight, compares encoders vs odometry vs Gazebo truth):
+```bash
+ros2 run rover_encoders encoder_check --ros-args -p use_sim_time:=true
+ros2 run rover_encoders encoder_check --ros-args -p use_sim_time:=true -p distance:=-0.5   # reverse
+```
