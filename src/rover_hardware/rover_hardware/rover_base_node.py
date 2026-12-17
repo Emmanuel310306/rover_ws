@@ -216,6 +216,15 @@ class RoverBase(Node):
         od.pose.pose.orientation.z, od.pose.pose.orientation.w = qz, qw
         od.twist.twist.linear.x = vx
         od.twist.twist.angular.z = wz
+        # uncertainty, used when the wheels are fused with the camera (EKF):
+        # forward speed = good, sideways = 0 (wheels can't slide sideways),
+        # turning speed = POOR (4-wheel skid steering slips when it turns)
+        c = [0.0] * 36
+        c[0], c[7], c[14], c[21], c[28], c[35] = 0.01, 0.001, 1e3, 1e3, 1e3, 0.5
+        od.twist.covariance = c
+        p = [0.0] * 36
+        p[0], p[7], p[14], p[21], p[28], p[35] = 0.05, 0.05, 1e3, 1e3, 1e3, 0.5
+        od.pose.covariance = p
         self.pub_odom.publish(od)
         if self.publish_tf:
             tf = TransformStamped()

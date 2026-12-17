@@ -1,0 +1,44 @@
+# REAL ROVER: fuse WHEEL ENCODERS + ZED CAMERA into one odometry (robot_localization EKF)
+#   wheels  (/wheel/odom)            forward speed  (good: wheels don't slide forwards)
+#                                    sideways speed = 0 (a wheeled rover can't move sideways)
+#                                    turning speed  (poor: skid steering slips -> low weight)
+#   ZED IMU (/zed/zed_node/imu/data) turning speed  (gyroscope: very good)
+#   ZED VIO (/zed/zed_node/odom)     movement + heading from the camera images (good while it sees
+#                                    texture; when the camera is blind the wheels + gyro carry on)
+# Output: TF odom -> base_footprint, topic /diff_drive_controller/odom (used by Nav2)
+ekf_filter_node:
+  ros__parameters:
+    frequency: 30.0
+    sensor_timeout: 0.3
+    two_d_mode: true                 # ground rover: x, y, yaw only
+    transform_time_offset: 0.0
+    transform_timeout: 0.0
+    print_diagnostics: true
+    publish_tf: true
+    map_frame: map
+    odom_frame: odom
+    base_link_frame: base_footprint
+    world_frame: odom
+
+    # [x, y, z,  roll, pitch, yaw,  vx, vy, vz,  vroll, vpitch, vyaw,  ax, ay, az]
+    odom0: /wheel/odom
+    odom0_config: [false, false, false,  false, false, false,
+                   true,  true,  false,  false, false, true,
+                   false, false, false]
+    odom0_queue_size: 10
+    odom0_differential: false
+
+    imu0: /zed/zed_node/imu/data
+    imu0_config: [false, false, false,  false, false, false,
+                  false, false, false,  false, false, true,
+                  false, false, false]
+    imu0_queue_size: 20
+    imu0_differential: false
+    imu0_remove_gravitational_acceleration: true
+
+    odom1: /zed/zed_node/odom
+    odom1_config: [true,  true,  false,  false, false, true,
+                   false, false, false,  false, false, false,
+                   false, false, false]
+    odom1_queue_size: 10
+    odom1_differential: true         # use the camera's MOVEMENT (no jumps if it re-localises)

@@ -25,5 +25,6 @@ setup(
         'vo_watchdog = rover_navigation.vo_watchdog:main',
         'make_arena_map = rover_navigation.make_arena_map:main',
         'mission = rover_navigation.mission:main',
+        'save_map = rover_navigation.save_map:main',
     ]},
 )

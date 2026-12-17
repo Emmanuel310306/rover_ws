@@ -7,6 +7,12 @@ Localization and obstacle avoidance use a **stereo depth camera (Stereolabs ZED 
 camera VSLAM (RTAB-Map) + Nav2, rocks detected live as decaying 3-D voxels (STVL),
 transparent arena walls taken from a fixed walls map.
 
+## New laptop? -> [INSTALL.md](INSTALL.md)
+One script installs everything (ROS 2 Jazzy, Nav2, RTAB-Map, NVIDIA/CUDA, ZED SDK + wrapper, Arduino IDE):
+```bash
+git clone https://github.com/Emmanuel310306/rover_ws.git ~/rover_ws && cd ~/rover_ws && ./install.sh
+```
+
 ## Quick start (simulation)
 ```bash
 cd ~/rover_ws && colcon build --symlink-install

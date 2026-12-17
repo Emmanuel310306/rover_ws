@@ -59,8 +59,11 @@ controller_server:
     #                 so it is kept only as an option (BT: selected_controller).
     controller_plugins: ["FollowPath", "FollowPathDWB"]
     progress_checker:
-      plugin: "nav2_controller::SimpleProgressChecker"
+      # Pose checker: turning on the spot ALSO counts as progress (the simple one only counts
+      # driving, so a slow skid-steer turn could be aborted as "stuck")
+      plugin: "nav2_controller::PoseProgressChecker"
       required_movement_radius: 0.2
+      required_movement_angle: 0.3     # rad
       movement_time_allowance: 30.0
     general_goal_checker:
       plugin: "nav2_controller::SimpleGoalChecker"

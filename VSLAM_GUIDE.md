@@ -92,7 +92,7 @@ mode of https://github.com/Sarvesh-Raj-J/ROS-2-Autonomous-Navigation-Indoor-Outd
 
 **Test worlds**
 ```bash
-ros2 launch rover_navigation sim_nav.launch.py                               # normal arena
+ros2 launch rover_navigation sim_nav.launch.py                               # empty arena (no rocks)
 ros2 launch rover_navigation sim_nav.launch.py world:=arena_test_rocks.sdf   # + 4 extra rocks on the routes
 ```
 
@@ -238,6 +238,33 @@ All 4 wheels must turn FORWARD (the camera sees no movement, so it keeps driving
 ### Step 5 - First drives on the floor
 Rover on the floor, 2-3 m free space in front. Repeat Step 4 (`go_to_zone 2.0 4.0` = 1 m ahead):
 it should drive ~1 m and stop. Then try a turn: `go_to_zone 2.0 5.0` (diagonal left).
+
+**Goal by mouse (no coordinates):** in RViz click **2D Goal Pose** (top toolbar), then click on the
+map where the rover should go, hold the button and drag to set the direction it should face, release.
+The rover plans a path (green line) and drives there. Click again any time for a new goal.
+To stop: click **Cancel** in the Nav2 panel, or `Ctrl+C` the launch. (Works in sim and on the real rover.)
+
+**Real-rover driving settings** (only for `real_nav.launch.py`; the simulation keeps its own):
+* **Position = wheels + camera fused** (`config/ekf_real.yaml`, robot_localization EKF): encoders give
+  forward speed, the ZED gyroscope gives turning speed, the ZED images give movement + heading.
+* **Turns = spin on the spot at FULL motor speed** (`config/nav2_real.yaml`): left turn = right wheels
+  forward + left wheels backward, right turn = the opposite. If the heading is off by more than 20 deg the
+  rover stops and spins. Too fast (overshoots / camera loses track)? lower
+  `rotate_to_heading_angular_vel` (2.8 = max) in `config/nav2_real.yaml`, then restart the launch.
+* The ZED must be plugged **directly into a USB 3 port** (blue / "SS"), not into a USB hub.
+
+**Store the camera map** (the coloured voxel blocks fade on purpose - rocks can move; the camera map
+RTAB-Map builds is kept, shown in RViz as "Camera 3-D map (kept, colour)"):
+```bash
+# after a run: Ctrl+C the launch first (RTAB-Map writes its map on exit), then
+ros2 run rover_navigation save_map arena_run1        # -> ~/rover_maps/arena_run1/
+rtabmap-databaseViewer ~/rover_maps/arena_run1/arena_run1.db     # look at it (3-D view)
+# drive again ON the saved map (it keeps growing):
+ros2 launch rover_navigation real_nav.launch.py database:=$HOME/rover_maps/arena_run1/arena_run1.db new_map:=false
+```
+Saved: `.db` (full map), `_cloud.ply` (coloured 3-D points), `.pgm/.yaml` (2-D map from above).
+A new launch never deletes the previous map: it is moved to `~/rover_maps/last_run/`
+(save it with `save_map <name> --db ~/rover_maps/last_run/rover_vslam.db`).
 
 ### Step 6 - In the arena
 1. Rover in the **Starting zone centre, facing the Excavation zone**. Restart Step 3 (new start).

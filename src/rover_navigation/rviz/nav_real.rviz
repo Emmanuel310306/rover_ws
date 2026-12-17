@@ -6,6 +6,8 @@ Panels:
     Name: Tool Properties
   - Class: rviz_common/Views
     Name: Views
+  - Class: nav2_rviz_plugins/Navigation 2
+    Name: Navigation 2
 Visualization Manager:
   Class: ""
   Displays:
@@ -38,6 +40,15 @@ Visualization Manager:
         Durability Policy: Transient Local
       Alpha: 0.6
       Color Scheme: map
+    - Class: rviz_default_plugins/PointCloud2
+      Name: Camera 3-D map (kept, colour)
+      Enabled: true
+      Topic:
+        Value: /cloud_map
+        Durability Policy: Transient Local
+      Size (m): 0.03
+      Style: Flat Squares
+      Color Transformer: RGB8
     - Class: rviz_default_plugins/PointCloud2
       Name: Voxel blocks (depth camera, local)
       Enabled: true

@@ -11,11 +11,13 @@ Then (2nd terminal):  ros2 run rover_navigation go_to_zone excavation      (one 
 BEFORE starting: rover in the STARTING ZONE centre, FACING the EXCAVATION ZONE; Arduino Serial
 Monitor CLOSED (only one program can use the USB port).
 
-  Arduino (rover_base.ino) <-USB-> rover_base : drives the wheels, wheel speed (no position TF)
-  ZED 2 (zed_wrapper)                          : colour + depth + visual-INERTIAL odometry
-                                                 TF zed_odom -> zed_camera_link
-  static TF odom -> zed_odom                   : camera mount offset (rover centre starts at 0,0)
-  static TF zed_camera_link -> base_footprint  : where the camera is mounted (cam_x/y/z/pitch)
+  Arduino (rover_base.ino) <-USB-> rover_base : drives the wheels, wheel speed -> /wheel/odom
+  ZED 2 (zed_wrapper)                          : colour + depth + visual-inertial odometry
+                                                 (/zed/zed_node/odom) + gyroscope (imu/data)
+  EKF (robot_localization, config/ekf_real.yaml): FUSES wheels + camera + gyro
+                                                 -> TF odom -> base_footprint
+  static TF base_footprint -> zed_camera_link  : where the camera is mounted (cam_x/y/z/pitch)
+  static TF odom -> zed_odom                   : camera mount offset (camera odometry frame)
   RTAB-Map (vslam.launch.py)                   : 3-D map, place recognition -> TF map -> odom
   obstacles_detection + STVL (Nav2 costmaps)   : rocks from the depth camera (floor removed)
   Nav2 (navigation.launch.py)                  : walls map (transparent walls!) + path + steering
@@ -23,8 +25,10 @@ Monitor CLOSED (only one program can use the USB port).
 
 STOP: Ctrl+C here stops everything; the Arduino stops the motors 0.5 s after the last command.
 """
-import math
 import os
+import shutil
+
+import yaml
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
@@ -69,9 +73,30 @@ def setup(context):
       fixed_z_value: 0.0
       reset_odom_with_loop_closure: false   # smooth odometry; RTAB-Map does the corrections
 ''')
-    # inverse of the mount: zed_camera_link -> base_footprint (ZED publishes odom -> zed_camera_link)
-    ix = -cx * math.cos(cp) + cz * math.sin(cp)
-    iz = -cx * math.sin(cp) - cz * math.cos(cp)
+    # ---- camera map (RTAB-Map database) ----
+    # new_map:=true starts an empty map. The PREVIOUS run's map is moved (not deleted) to
+    # ~/rover_maps/last_run/ so it can still be saved:  ros2 run rover_navigation save_map
+    database = os.path.expanduser(lc('database'))
+    new_map = lc('new_map') == 'true'
+    if new_map and os.path.isfile(database):
+        keep = os.path.expanduser('~/rover_maps/last_run')
+        os.makedirs(keep, exist_ok=True)
+        shutil.move(database, os.path.join(keep, os.path.basename(database)))
+        print(f'[real_nav] previous map kept in {keep}/')
+
+    # Nav2 settings = nav2_params.yaml + real-rover overrides (config/nav2_real.yaml: fast spin turns)
+    def merge(a, b):
+        for k, v in b.items():
+            a[k] = merge(a.get(k, {}), v) if isinstance(v, dict) and isinstance(a.get(k), dict) else v
+        return a
+    with open(os.path.join(nav, 'config', 'nav2_params.yaml')) as f:
+        nav_params = yaml.safe_load(f)
+    with open(os.path.join(nav, 'config', 'nav2_real.yaml')) as f:
+        merge(nav_params, yaml.safe_load(f))
+    nav_params_file = os.path.expanduser('~/.ros/nav2_params_real.yaml')
+    with open(nav_params_file, 'w') as f:
+        f.write('# written by real_nav.launch.py - edit config/nav2_params.yaml / nav2_real.yaml\n')
+        yaml.safe_dump(nav_params, f, sort_keys=False)
 
     robot_description = ParameterValue(
         Command(['xacro ', os.path.join(desc, 'urdf', 'rover.urdf.xacro')]), value_type=str)
@@ -80,20 +105,26 @@ def setup(context):
     return [
         Node(package='robot_state_publisher', executable='robot_state_publisher',
              parameters=[{'robot_description': robot_description}]),
-        # Arduino bridge: drives the wheels; wheel odometry only as a topic (camera gives the pose)
+        # Arduino bridge: drives the wheels; wheel odometry only as a topic (the EKF fuses it)
         Node(package='rover_hardware', executable='rover_base', output='screen',
              parameters=[os.path.join(hw, 'config', 'rover_base.yaml'),
-                         {'port': lc('port'), 'publish_tf': False, 'odom_frame': 'wheel_odom'}]),
-        # ZED 2: images, depth, visual-inertial odometry (TF odom -> zed_camera_link)
+                         {'port': lc('port'), 'publish_tf': False, 'odom_frame': 'wheel_odom'}],
+             remappings=[('diff_drive_controller/odom', '/wheel/odom')]),
+        # ZED 2: images, depth, visual-inertial odometry + IMU (no TF: the EKF publishes odom)
         inc(os.path.join(zed, 'launch', 'zed_camera.launch.py'),
-            {'camera_model': 'zed2', 'publish_tf': 'true', 'publish_map_tf': 'false',
-             'publish_urdf': 'true', 'ros_params_override_path': override}),
+            {'camera_model': 'zed2', 'publish_tf': 'false', 'publish_map_tf': 'false',
+             'publish_imu_tf': 'true', 'publish_urdf': 'true',
+             'ros_params_override_path': override}),
+        # FUSION: wheels + camera + gyro -> TF odom -> base_footprint (+ odom topic for Nav2)
+        Node(package='robot_localization', executable='ekf_node', name='ekf_filter_node',
+             output='log', parameters=[os.path.join(nav, 'config', 'ekf_real.yaml')],
+             remappings=[('odometry/filtered', '/diff_drive_controller/odom')]),
         Node(package='tf2_ros', executable='static_transform_publisher', name='odom_to_zed_odom',
              arguments=['--x', str(cx), '--y', str(cy), '--z', str(cz),
                         '--frame-id', 'odom', '--child-frame-id', 'zed_odom']),
         Node(package='tf2_ros', executable='static_transform_publisher', name='camera_mount',
-             arguments=['--x', str(ix), '--y', str(-cy), '--z', str(iz), '--pitch', str(-cp),
-                        '--frame-id', 'zed_camera_link', '--child-frame-id', 'base_footprint']),
+             arguments=['--x', str(cx), '--y', str(cy), '--z', str(cz), '--pitch', str(cp),
+                        '--frame-id', 'base_footprint', '--child-frame-id', 'zed_camera_link']),
         # arena (world) -> map: the map starts at the rover's start pose
         Node(package='tf2_ros', executable='static_transform_publisher', name='world_to_map',
              arguments=['--x', sx, '--y', sy, '--z', '0', '--yaw', syaw,
@@ -103,13 +134,15 @@ def setup(context):
         TimerAction(period=12.0, actions=[inc(os.path.join(nav, 'launch', 'vslam.launch.py'), {
             'use_sim_time': 'false', 'visual_odometry': 'false',
             'base_frame': 'base_footprint', 'odom_frame': 'odom', 'force_3dof': 'true',
-            'new_map': lc('new_map'),
+            'new_map': lc('new_map'), 'database': database,
+            'grid_3d': 'true',     # keep a COLOURED 3-D map (/cloud_map) - stays, does not fade
             'rgb_topic': Z + 'rgb/color/rect/image',
             'depth_topic': Z + 'depth/depth_registered',
             'camera_info_topic': Z + 'rgb/color/rect/camera_info'})]),
         # Nav2 with the walls map
         TimerAction(period=16.0, actions=[inc(os.path.join(nav, 'launch', 'navigation.launch.py'),
-                                              {'use_sim_time': 'false', 'map': lc('map')})]),
+                                              {'use_sim_time': 'false', 'map': lc('map'),
+                                               'params_file': nav_params_file})]),
         Node(package='rviz2', executable='rviz2', output='log',
              arguments=['-d', os.path.join(nav, 'rviz', 'nav_real.rviz')],
              condition=IfCondition(LaunchConfiguration('rviz'))),
@@ -132,7 +165,11 @@ def generate_launch_description():
         DeclareLaunchArgument('start_y', default_value='4.0'),
         DeclareLaunchArgument('start_yaw', default_value='0.0'),
         DeclareLaunchArgument('map', default_value=os.path.join(nav, 'maps', 'arena_walls.yaml')),
-        DeclareLaunchArgument('new_map', default_value='true'),
+        DeclareLaunchArgument('new_map', default_value='true',
+                              description='true = start an empty camera map, false = continue '
+                                          'the map in "database"'),
+        DeclareLaunchArgument('database', default_value='~/.ros/rover_vslam.db',
+                              description='camera map file (a saved one: ~/rover_maps/<name>/<name>.db)'),
         DeclareLaunchArgument('rviz', default_value='true'),
         OpaqueFunction(function=setup),
     ])

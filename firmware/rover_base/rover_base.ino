@@ -111,7 +111,9 @@ int pidStep(float target, float measured, float &integ, float dt) {
   if (fabs(target) < 1.0) { integ = 0; return 0; }
   float err = target - measured;
   integ += err * dt;
-  integ = constrain(integ, -2000.0, 2000.0);
+  // allow the I-term to reach FULL power: a skid-steer turn on the floor needs much more
+  // torque than driving straight (wheels must slide sideways) - the PI keeps pushing until it turns
+  integ = constrain(integ, -255.0 / KI, 255.0 / KI);
   float out = target / MAX_TICKS_PER_SEC * 255.0 + KP * err + KI * integ;
   if (fabs(out) < MIN_PWM) out = (out > 0 ? MIN_PWM : -MIN_PWM);
   return (int)constrain(out, -255.0, 255.0);
