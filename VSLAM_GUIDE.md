@@ -200,7 +200,51 @@ sudo apt install -y linux-modules-nvidia-595-open-generic-hwe-24.04 nvidia-drive
 ```
 then reboot.
 
-## 9. Real rover – next steps
-Camera: **Stereolabs ZED 2** (`lsusb`: `2b03:f780 STEREOLABS ZED 2`).
-Still to do: camera driver (ZED SDK needs the NVIDIA GPU working), mount position of the camera in
-the URDF, `rover_base` odometry frame `wheel_odom`, and a `real_nav.launch.py`.
+## 9. REAL ROVER - step by step
+`real_nav.launch.py` starts everything on the rover's laptop: Arduino link (`rover_base`), ZED 2
+(its own camera + IMU tracking), RTAB-Map VSLAM, obstacle detection (STVL), Nav2 with the walls
+map, arena markers and RViz. Checked 17-Dec with the real ZED: rover centre starts at (0, 0).
+
+**Safety first:** first tests with the WHEELS IN THE AIR. Always be ready to stop:
+Ctrl+C in the mission / go_to_zone terminal -> drive cancelled; Ctrl+C in the launch terminal
+-> Arduino stops the motors 0.5 s later; battery switch -> everything off.
+
+### Step 1 - Arduino program
+Upload `firmware/rover_base/rover_base.ino` (direction settings already the working ones:
+`INVERT_LEFT_MOTOR=false, INVERT_RIGHT_MOTOR=false, INVERT_LEFT_ENCODER=false, INVERT_RIGHT_ENCODER=true`).
+Then **close the Serial Monitor** (only one program can use the USB port).
+
+### Step 2 - Mount and measure the ZED
+Fix the ZED firmly, facing forward, level. Measure from the ground point under the centre of
+the 4 wheels to the camera's bottom screw hole:
+`cam_x` = forward (m), `cam_y` = left (m, usually 0), `cam_z` = height (m), `cam_pitch` = 0 if level.
+
+### Step 3 - Start everything (terminal 1), wheels in the air
+```bash
+source ~/rover_ws/rover_env.sh
+ros2 launch rover_navigation real_nav.launch.py cam_x:=0.175 cam_z:=0.56     # your numbers
+```
+Wait ~25 s. You must see: `Connected to Arduino on /dev/ttyACM0`, `Camera successfully opened`,
+`Managed nodes are active`. RViz: rover in the Starting zone, camera picture, voxel blocks on
+objects in front.
+
+### Step 4 - Wheel direction test (still in the air, terminal 2)
+```bash
+source ~/rover_ws/rover_env.sh
+ros2 run rover_navigation go_to_zone 3.0 4.0       # 2 m straight ahead
+```
+All 4 wheels must turn FORWARD (the camera sees no movement, so it keeps driving). Ctrl+C after 3 s.
+
+### Step 5 - First drives on the floor
+Rover on the floor, 2-3 m free space in front. Repeat Step 4 (`go_to_zone 2.0 4.0` = 1 m ahead):
+it should drive ~1 m and stop. Then try a turn: `go_to_zone 2.0 5.0` (diagonal left).
+
+### Step 6 - In the arena
+1. Rover in the **Starting zone centre, facing the Excavation zone**. Restart Step 3 (new start).
+2. `ros2 run rover_navigation go_to_zone excavation`, then `... construction`.
+3. Full run: `ros2 run rover_navigation mission` -> cycles until you press **Ctrl+C**.
+
+### Not done yet
+* Linear actuator: mission publishes `/actuator/command` (extend / retract / stop), but the
+  Arduino side is not written - dig/dump are pauses (`dig_time`, `dump_time`).
+* Speeds: 0.25 m/s, 0.5 rad/s (`nav2_params.yaml`) - tune after the first real drives.

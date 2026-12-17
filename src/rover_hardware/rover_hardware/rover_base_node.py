@@ -43,6 +43,7 @@ class RoverBase(Node):
         p('max_wheel_speed', 9.84)       # rad/s (94 rpm)
         p('cmd_timeout', 0.5)            # s
         p('publish_tf', True)
+        p('odom_frame', 'odom')          # wheel odometry frame ('wheel_odom' when the camera gives odom)
 
         g = lambda n: self.get_parameter(n).value
         self.cpr = g('counts_per_motor_rev') * g('gear_ratio')
@@ -51,6 +52,7 @@ class RoverBase(Node):
         self.max_w = g('max_wheel_speed')
         self.cmd_timeout = g('cmd_timeout')
         self.publish_tf = g('publish_tf')
+        self.odom_frame = g('odom_frame')
 
         self.ser = None
         self.lock = threading.Lock()
@@ -208,7 +210,7 @@ class RoverBase(Node):
         qz, qw = math.sin(self.th / 2.0), math.cos(self.th / 2.0)
         od = Odometry()
         od.header.stamp = now.to_msg()
-        od.header.frame_id = 'odom'
+        od.header.frame_id = self.odom_frame
         od.child_frame_id = 'base_footprint'
         od.pose.pose.position.x, od.pose.pose.position.y = self.x, self.y
         od.pose.pose.orientation.z, od.pose.pose.orientation.w = qz, qw
