@@ -1,0 +1,14 @@
+# Ubuntu 24.04 system packages for the rover project (installed by ../install.sh)
+# one package per line, '#' = comment. Versions used on the original laptop: see ../LIBRARIES.md
+curl
+wget
+git
+zstd                    # unpacks the ZED SDK installer
+software-properties-common
+build-essential
+python3-pip
+python3-serial          # Arduino USB (rover_base, firmware/wheel_test.py)
+python3-yaml            # launch files, configs
+python3-numpy           # live_map_saver, map_combiner
+python3-pil             # map image tools
+libfuse2t64             # runs the Arduino IDE AppImage

@@ -253,18 +253,68 @@ To stop: click **Cancel** in the Nav2 panel, or `Ctrl+C` the launch. (Works in s
   `rotate_to_heading_angular_vel` (2.8 = max) in `config/nav2_real.yaml`, then restart the launch.
 * The ZED must be plugged **directly into a USB 3 port** (blue / "SS"), not into a USB hub.
 
-**Store the camera map** (the coloured voxel blocks fade on purpose - rocks can move; the camera map
-RTAB-Map builds is kept, shown in RViz as "Camera 3-D map (kept, colour)"):
+**Camera map - stored automatically.** The coloured voxel blocks fade on purpose (rocks can move).
+The camera map RTAB-Map builds is KEPT: RViz "Camera 3-D map (kept, colour)", and every run is stored
+in `~/rover_maps/runs/run_<date>_<time>.db` (newest = `~/rover_maps/runs/latest.db`).
 ```bash
-# after a run: Ctrl+C the launch first (RTAB-Map writes its map on exit), then
-ros2 run rover_navigation save_map arena_run1        # -> ~/rover_maps/arena_run1/
+# after a run: Ctrl+C the launch first (RTAB-Map writes its map on exit), then name + export it:
+ros2 run rover_navigation save_map arena_run1        # -> ~/rover_maps/arena_run1/ (.db, .ply, .pgm/.yaml)
 rtabmap-databaseViewer ~/rover_maps/arena_run1/arena_run1.db     # look at it (3-D view)
-# drive again ON the saved map (it keeps growing):
+# drive again ON a stored map (it keeps growing):
+ros2 launch rover_navigation real_nav.launch.py new_map:=false                 # the last run's map
 ros2 launch rover_navigation real_nav.launch.py database:=$HOME/rover_maps/arena_run1/arena_run1.db new_map:=false
 ```
-Saved: `.db` (full map), `_cloud.ply` (coloured 3-D points), `.pgm/.yaml` (2-D map from above).
-A new launch never deletes the previous map: it is moved to `~/rover_maps/last_run/`
-(save it with `save_map <name> --db ~/rover_maps/last_run/rover_vslam.db`).
+(About 0.5-1 GB per run: delete old ones in `~/rover_maps/runs/` when the disk gets full.)
+
+**THE MAP IS STORED LIVE, WHILE YOU DRIVE** (no extra step)
+Every `real_nav.launch.py` run gets its own folder `~/rover_maps/runs/run_<date>_<time>/`:
+`run_<..>.db` (RTAB-Map, full map), and - rewritten every 30 s while driving, and on Ctrl+C -
+`run_<..>.pgm/.yaml` (2-D map) + `run_<..>_cloud.ply` (coloured 3-D). Switching the laptop off
+without Ctrl+C loses at most the last 30 s. In RViz: "Camera 3-D map (kept, colour)".
+
+Drive with the **Nav tool**: RViz **Nav2 Goal** (or 2D Goal Pose) -> click + drag -> the rover
+drives there autonomously, avoiding obstacles. Planning uses the arena walls + the live camera
+obstacles (fading voxels). `live_map:=true` makes Nav2 also plan on the map being built
+(remembers obstacles; but any position drift then becomes permanent wrong walls - leave it off
+unless needed).
+
+**Navigate on a stored run later** (rover in the SAME start spot and direction as that run):
+```bash
+ros2 launch rover_navigation real_nav.launch.py stored_map:=last                      # newest run
+ros2 launch rover_navigation real_nav.launch.py stored_map:=~/rover_maps/runs/run_20261222_120226.db
+ros2 run rover_navigation save_map arena_map   # optional: copy + name a run -> stored_map:=arena_map
+```
+RTAB-Map then only LOCALIZES (the stored map is not changed); Nav2 plans on ONE combined map
+(`map_combiner` -> `/nav_map`: arena walls + stored camera map, 3 m margin) + live obstacles.
+22-Dec simulation test: goals reached while storing live; stored run re-used, goals reached,
+stored map unchanged.
+
+**Mission without the actuator** (default now): `ros2 run rover_navigation mission` only drives the
+cycles; dig/dump with `--ros-args -p actuator:=true`.
+
+**Speed control**
+```bash
+ros2 launch rover_navigation real_nav.launch.py speed:=0.4 turn_speed:=1.5   # start values
+ros2 run rover_navigation set_speed 0.5          # change WHILE driving (m/s)
+ros2 run rover_navigation set_speed 0.5 2.0      # + spin-turn speed (rad/s)
+ros2 run rover_navigation set_speed              # show the current speeds
+```
+Limits: driving 0.05-0.74 m/s (0.74 = motors flat out), turning 0.2-2.8 rad/s. Faster = less time
+for the camera to see rocks and more blur: go up in small steps.
+
+**Rover position source**: `odom_source:=fused` (default: wheel encoders + ZED gyroscope + ZED
+camera images) or `odom_source:=wheel_imu` (wheel encoders + ZED gyroscope only; the camera is then
+used for the map, obstacles and RTAB-Map's corrections).
+
+**Keyboard / Nav2 directions swapped** (`i` drives backward AND `j` turns right): set
+`invert_drive: true` in `src/rover_hardware/config/rover_base.yaml` (or test first with
+`invert_drive:=true` on the launch line). Only one of the two swapped = wiring/firmware, see
+HARDWARE_GUIDE.md STEP 3.
+
+**Linear actuator (dig / dump)**: SmartElex 15D on the Arduino (wiring: HARDWARE_GUIDE.md 1g).
+`mission` homes it (fully in, ~27 s) at the start while driving, EXTENDS it fully at the excavation
+zone (25 s = dig) and RETRACTS it fully at the construction zone (25 s = dump), waiting for the
+Arduino's position feedback. Ctrl+C stops the wheels AND the actuator.
 
 ### Step 6 - In the arena
 1. Rover in the **Starting zone centre, facing the Excavation zone**. Restart Step 3 (new start).

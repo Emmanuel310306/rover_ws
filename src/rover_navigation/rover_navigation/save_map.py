@@ -3,15 +3,15 @@ save_map: store the camera map (RTAB-Map) permanently, as files you can keep and
 
     ros2 run rover_navigation save_map                 # name = map_<date>_<time>
     ros2 run rover_navigation save_map arena_run1      # your own name
-    ros2 run rover_navigation save_map arena_run1 --db ~/rover_maps/last_run/rover_vslam.db
+    ros2 run rover_navigation save_map arena_run1 --db ~/rover_maps/runs/run_20261222_101500.db
 
-STOP THE LAUNCH FIRST (Ctrl+C): RTAB-Map writes the last part of the map to its database when it
-closes. (Forgot to save and already started a new launch? The previous run is kept in
-~/rover_maps/last_run/rover_vslam.db - save that with --db.)
+Every real_nav run is stored automatically in ~/rover_maps/runs/run_<date>_<time>.db (the newest
+one is ~/rover_maps/runs/latest.db = the default here). save_map gives it a name and exports it.
+STOP THE LAUNCH FIRST (Ctrl+C): RTAB-Map writes the last part of the map when it closes.
 
 Creates ~/rover_maps/<name>/ with:
-    <name>.db          the full RTAB-Map map (images + 3-D + places); re-use it on the rover:
-                           ros2 launch rover_navigation real_nav.launch.py database:=~/rover_maps/<name>/<name>.db new_map:=false
+    <name>.db          the full RTAB-Map map (images + 3-D + places); NAVIGATE on it:
+                           ros2 launch rover_navigation real_nav.launch.py stored_map:=<name>
     <name>_cloud.ply   coloured 3-D point cloud (open with: rtabmap-databaseViewer, MeshLab, CloudCompare)
     <name>.pgm/.yaml   2-D map seen from above (white = free floor, black = obstacle)
 
@@ -33,14 +33,19 @@ def main():
     ap = argparse.ArgumentParser(description='Save the camera map (RTAB-Map) to ~/rover_maps/<name>/')
     ap.add_argument('name', nargs='?',
                     default=datetime.datetime.now().strftime('map_%Y%m%d_%H%M'))
-    ap.add_argument('--db', default='~/.ros/rover_vslam.db', help='RTAB-Map database to save')
+    ap.add_argument('--db', default=None,
+                    help='RTAB-Map database to save (default: the newest run)')
     ap.add_argument('--no-cloud', action='store_true', help='skip the 3-D .ply (faster, smaller)')
     a, _ = ap.parse_known_args()
 
-    src = os.path.expanduser(a.db)
+    latest = os.path.expanduser('~/rover_maps/runs/latest.db')
+    if a.db is None:
+        a.db = latest if os.path.exists(latest) else '~/.ros/rover_vslam.db'
+    src = os.path.realpath(os.path.expanduser(a.db))
     if not os.path.isfile(src):
         sys.exit(f'No map database at {src}  (drive the rover with real_nav.launch.py first)')
-    if running('rtabmap') and os.path.abspath(src) == os.path.expanduser('~/.ros/rover_vslam.db'):
+    print(f'map: {src}')
+    if running('rtabmap') and src == os.path.realpath(latest):
         sys.exit('RTAB-Map is still running. Stop the launch first (Ctrl+C in its terminal, wait '
                  'for "Saving database... done"), then run save_map again.')
 
@@ -63,7 +68,8 @@ def main():
     for f in sorted(os.listdir(out)):
         print(f'   {f:32s} {os.path.getsize(os.path.join(out, f)) / 1e6:8.1f} MB')
     print(f'\nLook at it:   rtabmap-databaseViewer {db}')
-    print(f'Use it again: ros2 launch rover_navigation real_nav.launch.py database:={db} new_map:=false')
+    print(f'Navigate on it (click "Nav2 Goal" in RViz):\n'
+          f'   ros2 launch rover_navigation real_nav.launch.py stored_map:={a.name}')
 
 
 if __name__ == '__main__':

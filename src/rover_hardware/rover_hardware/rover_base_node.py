@@ -6,7 +6,10 @@ work unchanged on the real rover.
 
 Subscribes
     /diff_drive_controller/cmd_vel   geometry_msgs/TwistStamped   (teleop / navigation)
+    /actuator/command                std_msgs/String  extend | retract | home | stop | 0..100 (%)
 Publishes
+    /actuator/position  std_msgs/Float32   0.0 = fully retracted .. 1.0 = fully extended (estimate)
+    /actuator/state     std_msgs/String    extending | retracting | stopped
     /encoders/left/ticks, /encoders/right/ticks   std_msgs/Int64
     /joint_states                                  wheel angles (RViz wheels turn)
     /diff_drive_controller/odom   nav_msgs/Odometry + TF odom -> base_footprint
@@ -21,7 +24,7 @@ from rclpy.node import Node
 from geometry_msgs.msg import TwistStamped, TransformStamped
 from nav_msgs.msg import Odometry
 from sensor_msgs.msg import JointState
-from std_msgs.msg import Int64
+from std_msgs.msg import Float32, Int64, String
 from tf2_ros import TransformBroadcaster
 
 try:
@@ -44,6 +47,12 @@ class RoverBase(Node):
         p('cmd_timeout', 0.5)            # s
         p('publish_tf', True)
         p('odom_frame', 'odom')          # wheel odometry frame ('wheel_odom' when the camera gives odom)
+        # Rover drives BACKWARD on 'forward' AND turns RIGHT on 'left'? -> invert_drive: true
+        # (reverses both motor sides and both encoders together, no Arduino re-upload needed)
+        p('invert_drive', False)
+        # Forward is right but 'j' (left) turns RIGHT? The Arduino's LEFT driver + encoder are on
+        # the rover's RIGHT side -> swap_sides: true (swaps commands AND encoder counts)
+        p('swap_sides', False)
 
         g = lambda n: self.get_parameter(n).value
         self.cpr = g('counts_per_motor_rev') * g('gear_ratio')
@@ -53,6 +62,8 @@ class RoverBase(Node):
         self.cmd_timeout = g('cmd_timeout')
         self.publish_tf = g('publish_tf')
         self.odom_frame = g('odom_frame')
+        self.sign = -1.0 if g('invert_drive') else 1.0
+        self.swap = bool(g('swap_sides'))
 
         self.ser = None
         self.lock = threading.Lock()
@@ -69,6 +80,11 @@ class RoverBase(Node):
         self.pub_odom = self.create_publisher(Odometry, 'diff_drive_controller/odom', 10)
         self.tf = TransformBroadcaster(self)
         self.create_subscription(TwistStamped, 'diff_drive_controller/cmd_vel', self.on_cmd, 10)
+        # linear actuator (SmartElex 15D on the Arduino)
+        self.pub_act_pos = self.create_publisher(Float32, 'actuator/position', 10)
+        self.pub_act_state = self.create_publisher(String, 'actuator/state', 10)
+        self.create_subscription(String, 'actuator/command', self.on_actuator, 10)
+        self.act_state = None
 
         self.create_timer(0.05, self.send_cmd)      # 20 Hz to Arduino
         self.last_odom_time = 0.0
@@ -77,7 +93,9 @@ class RoverBase(Node):
         self.running = True
         threading.Thread(target=self.serial_loop, daemon=True).start()
         self.get_logger().info(
-            f'counts per wheel rev = {self.cpr:.1f}, port = {g("port")}')
+            f'counts per wheel rev = {self.cpr:.1f}, port = {g("port")}'
+            + ('  [invert_drive: forward/back and left/right reversed]' if self.sign < 0 else '')
+            + ('  [swap_sides: Arduino left/right = rover right/left]' if self.swap else ''))
 
     # ---------------- commands -> Arduino ----------------
     def on_cmd(self, msg: TwistStamped):
@@ -89,10 +107,34 @@ class RoverBase(Node):
         self.cmd = (wl / k, wr / k)
         self.last_cmd_time = time.monotonic()
 
+    def on_actuator(self, msg: String):
+        c = msg.data.strip().lower()
+        serial_cmd = {'extend': 'A E', 'dig': 'A E', 'retract': 'A R', 'dump': 'A R',
+                      'home': 'A H', 'stop': 'A S'}.get(c)
+        if serial_cmd is None:
+            try:
+                serial_cmd = f'A {min(max(float(c), 0.0), 100.0):.0f}'
+            except ValueError:
+                self.get_logger().warn(f"actuator: unknown command '{msg.data}' "
+                                       '(extend / retract / home / stop / 0-100)')
+                return
+        self.get_logger().info(f"actuator: {c}  -> Arduino '{serial_cmd}'")
+        self.write(serial_cmd + '\n')
+
+    def on_actuator_line(self, pos, moving):
+        self.pub_act_pos.publish(Float32(data=pos / 100.0))
+        state = {1: 'extending', -1: 'retracting'}.get(moving, 'stopped')
+        self.pub_act_state.publish(String(data=state))
+        if state != self.act_state:
+            self.get_logger().info(f'actuator {state} ({pos} %)')
+            self.act_state = state
+
     def send_cmd(self):
         if time.monotonic() - self.last_cmd_time > self.cmd_timeout:
             self.cmd = (0.0, 0.0)
-        tps = [c / (2 * math.pi) * self.cpr for c in self.cmd]   # rad/s -> ticks/s
+        tps = [self.sign * c / (2 * math.pi) * self.cpr for c in self.cmd]   # rad/s -> ticks/s
+        if self.swap:                       # Arduino 'left' = rover's right side
+            tps.reverse()
         self.write(f'V {tps[0]:.1f} {tps[1]:.1f}\n')
 
     def write(self, text):
@@ -152,7 +194,17 @@ class RoverBase(Node):
                 parts = line.split()
                 if len(parts) >= 3:
                     try:
-                        self.on_ticks(int(parts[1]), int(parts[2]))
+                        a, b = int(parts[1]), int(parts[2])
+                        if self.swap:       # Arduino 'left' = rover's right side
+                            a, b = b, a
+                        self.on_ticks(int(self.sign * a), int(self.sign * b))
+                    except ValueError:
+                        pass
+            elif line.startswith('A '):
+                parts = line.split()
+                if len(parts) >= 3:
+                    try:
+                        self.on_actuator_line(int(parts[1]), int(parts[2]))
                     except ValueError:
                         pass
             elif line.startswith('#'):

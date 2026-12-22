@@ -26,5 +26,8 @@ setup(
         'make_arena_map = rover_navigation.make_arena_map:main',
         'mission = rover_navigation.mission:main',
         'save_map = rover_navigation.save_map:main',
+        'set_speed = rover_navigation.set_speed:main',
+        'live_map_saver = rover_navigation.live_map_saver:main',
+        'map_combiner = rover_navigation.map_combiner:main',
     ]},
 )

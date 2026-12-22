@@ -12,7 +12,8 @@
 #
 #  Safe to run again: finished steps are skipped. If it says REBOOT, reboot and run it again.
 #
-#  What it installs (versions used on the original laptop, 17-Dec-2026):
+#  Full list with versions: LIBRARIES.md   (package lists: requirements/*.txt)
+#  What it installs (versions used on the original laptop, 22-Dec-2026):
 #    1. basic tools (git, curl, zstd, ...)
 #    2. ROS 2 Jazzy desktop + Gazebo Harmonic + ros2_control
 #    3. Nav2, STVL, RTAB-Map, robot_localization, teleop, serial ...
@@ -67,9 +68,10 @@ sudo -v      # ask for the password once at the start
 # ---- 1. basic tools ---------------------------------------------------------------------
 step "1/10  Basic tools"
 sudo apt-get update
-sudo apt-get install -y curl wget git zstd software-properties-common build-essential \
-     python3-pip python3-serial python3-yaml python3-pil libfuse2t64
-ok "basic tools"
+pkgs() { grep -v '^\s*#' "$WS/requirements/$1" | sed 's/#.*//' | tr -s ' \n' ' '; }
+# shellcheck disable=SC2046
+sudo apt-get install -y $(pkgs apt-system.txt)
+ok "basic tools (requirements/apt-system.txt)"
 
 # ---- 2. ROS 2 Jazzy ---------------------------------------------------------------------
 step "2/10  ROS 2 Jazzy (desktop) + Gazebo Harmonic"
@@ -88,17 +90,11 @@ ok "ROS 2 Jazzy"
 
 # ---- 3. ROS packages used by the rover ------------------------------------------------
 step "3/10  Rover ROS packages (Gazebo, ros2_control, Nav2, RTAB-Map, STVL, EKF ...)"
-sudo apt-get install -y \
-  ros-jazzy-ros-gz ros-jazzy-gz-ros2-control ros-jazzy-ros2-control ros-jazzy-ros2-controllers \
-  ros-jazzy-xacro ros-jazzy-robot-state-publisher ros-jazzy-joint-state-publisher-gui \
-  ros-jazzy-sdformat-urdf \
-  ros-jazzy-navigation2 ros-jazzy-nav2-bringup ros-jazzy-spatio-temporal-voxel-layer \
-  ros-jazzy-rtabmap-ros ros-jazzy-image-proc ros-jazzy-stereo-image-proc \
-  ros-jazzy-pointcloud-to-laserscan ros-jazzy-robot-localization ros-jazzy-imu-tools \
-  ros-jazzy-teleop-twist-keyboard ros-jazzy-zed-msgs ros-jazzy-zed-description
+# shellcheck disable=SC2046
+sudo apt-get install -y $(pkgs apt-ros.txt)
 # all ROS packages must be from the same release (mixed versions -> "undefined symbol" crashes)
 sudo apt-get install --only-upgrade -y 'ros-jazzy-*'
-ok "rover packages"
+ok "rover packages (requirements/apt-ros.txt)"
 
 # ---- 4. rosdep + Arduino USB permission ------------------------------------------------
 step "4/10  rosdep + USB permission"

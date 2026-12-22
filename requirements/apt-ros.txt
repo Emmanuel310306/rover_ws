@@ -1,0 +1,28 @@
+# ROS 2 Jazzy packages for the rover project (installed by ../install.sh after ROS 2 itself)
+# one package per line, '#' = comment. Versions used on the original laptop: see ../LIBRARIES.md
+ros-jazzy-desktop                        # ROS 2 Jazzy + RViz
+ros-dev-tools                            # colcon, rosdep
+# --- simulation (Gazebo Harmonic) + robot model + wheel controllers ---
+ros-jazzy-ros-gz
+ros-jazzy-gz-ros2-control
+ros-jazzy-ros2-control
+ros-jazzy-ros2-controllers
+ros-jazzy-xacro
+ros-jazzy-robot-state-publisher
+ros-jazzy-joint-state-publisher-gui
+ros-jazzy-sdformat-urdf
+# --- navigation ---
+ros-jazzy-navigation2                    # Nav2 (planner, controller, map_server, costmaps)
+ros-jazzy-nav2-bringup
+ros-jazzy-spatio-temporal-voxel-layer    # STVL: fading 3-D obstacle voxels
+ros-jazzy-robot-localization             # EKF: wheel encoders + ZED gyro + ZED camera
+ros-jazzy-pointcloud-to-laserscan        # optional wall matching
+# --- camera mapping (VSLAM) ---
+ros-jazzy-rtabmap-ros                    # RTAB-Map (+ rtabmap-export, rtabmap-databaseViewer)
+ros-jazzy-image-proc
+ros-jazzy-stereo-image-proc
+# --- ZED 2 camera ROS messages / model (the driver itself is built from source) ---
+ros-jazzy-zed-msgs
+ros-jazzy-zed-description
+# --- manual driving ---
+ros-jazzy-teleop-twist-keyboard

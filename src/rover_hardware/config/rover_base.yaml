@@ -14,4 +14,11 @@ rover_base:
     wheel_separation: 0.52
     max_wheel_speed: 9.84       # rad/s  (94 rpm)
     cmd_timeout: 0.5
+    # Keyboard 'i' drives BACKWARD and 'j' turns RIGHT (both swapped)? -> set true, restart launch.
+    # Only one of them swapped? Then it is a wiring/firmware direction (see STEP 3, direction_test).
+    invert_drive: false
+    # Forward/back is RIGHT but 'j' (left) turns RIGHT and 'l' turns LEFT? -> swap_sides: true
+    # (the Arduino's LEFT driver + encoder sit on the rover's RIGHT side). Check first: Serial
+    # Monitor "P 60 0" must spin the LEFT wheels and change the FIRST number of the E lines.
+    swap_sides: false
     publish_tf: true

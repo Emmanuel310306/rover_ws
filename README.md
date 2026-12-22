@@ -7,11 +7,25 @@ Localization and obstacle avoidance use a **stereo depth camera (Stereolabs ZED 
 camera VSLAM (RTAB-Map) + Nav2, rocks detected live as decaying 3-D voxels (STVL),
 transparent arena walls taken from a fixed walls map.
 
-## New laptop? -> [INSTALL.md](INSTALL.md)
-One script installs everything (ROS 2 Jazzy, Nav2, RTAB-Map, NVIDIA/CUDA, ZED SDK + wrapper, Arduino IDE):
+## New laptop? -> [INSTALL.md](INSTALL.md)  ·  every library + version -> [LIBRARIES.md](LIBRARIES.md)
+One script installs everything (ROS 2 Jazzy, Nav2, RTAB-Map, NVIDIA/CUDA, ZED SDK + wrapper, Arduino IDE).
+Package lists it uses: `requirements/apt-system.txt`, `requirements/apt-ros.txt`.
 ```bash
 git clone https://github.com/Emmanuel310306/rover_ws.git ~/rover_ws && cd ~/rover_ws && ./install.sh
 ```
+
+## Real rover - everyday commands
+```bash
+source ~/rover_ws/rover_env.sh
+ros2 launch rover_navigation real_nav.launch.py                    # map is stored live in ~/rover_maps/runs/
+#   RViz "Nav2 Goal": click + drag -> the rover drives there autonomously
+ros2 launch rover_navigation real_nav.launch.py stored_map:=last   # navigate on the newest stored map
+ros2 run rover_navigation set_speed 0.3 1.5                        # speed m/s, spin rad/s (while running)
+ros2 run rover_navigation mission                                  # start -> excavation -> construction loop
+ros2 run rover_navigation save_map my_map                          # name + export a stored run
+python3 ~/rover_ws/firmware/wheel_test.py                          # motor/encoder direction test (no ROS)
+```
+Details: [VSLAM_GUIDE.md](VSLAM_GUIDE.md) section 9, wiring: [HARDWARE_GUIDE.md](HARDWARE_GUIDE.md).
 
 ## Quick start (simulation)
 ```bash

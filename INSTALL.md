@@ -56,7 +56,7 @@ The installer puts the Arduino IDE in `~/Applications/arduino-ide_2.3.9_Linux_64
 
 No extra Arduino libraries are needed.
 
-## What gets installed (same versions as the original laptop)
+## What gets installed (same versions as the original laptop) - full list: [LIBRARIES.md](LIBRARIES.md)
 | Part | Version |
 |---|---|
 | ROS 2 | Jazzy (desktop) + Gazebo Harmonic, ros2_control |

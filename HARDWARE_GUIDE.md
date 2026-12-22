@@ -83,7 +83,34 @@ The encoder board sits on the back of the motor and has TWO jobs, so it has two 
 - **Never** connect the 12 V battery to the Arduino 5V pin.
 - The Arduino gets its power from the laptop USB cable.
 - All GNDs must be connected together (Arduino GND ↔ both BTS7960 GND).
-- (Reserved for later: linear-actuator BTS7960 → pins 44, 45, 24.)
+
+### 1g. Linear actuator – SmartElex 15D motor driver (channel 1)
+**DIP switches on the 15D: 1 = OFF (0), 2 = OFF (0), 3 = ON (1), 4 = OFF (0)** → PWM mode,
+independent, linear (from the 15D manual's "Motor Driver Modes" table). Set them with the power OFF.
+
+| SmartElex 15D | goes to |
+|---|---|
+| **PWM1** (5-pin header: GND, PWM2, DIR2, PWM1, DIR1) | Mega pin **44** (speed, PWM) |
+| **DIR1** | Mega pin **24** (direction) |
+| **GND** (same 5-pin header) | Mega **GND** |
+| **PWM2, DIR2** (channel 2, not used) | nothing |
+| **VIN** (power terminal) | battery **+** (through its own **10 A fuse** and the ON/OFF switch) |
+| **GND** (power terminal) | battery **–** |
+| **M1A / M1B** | the actuator's two wires |
+| M2A / M2B | nothing |
+
+- The 15D takes **7–28 V**: the 12 V rover battery is fine. It has no 5 V pin for the Arduino - don't
+  power anything from it.
+- **GND of the 15D must be joined to the Arduino GND** (like the BTS7960s).
+- Full stroke: **25 s out, 25 s in**. There is no position sensor: the Arduino ESTIMATES the position
+  from time (0 % = fully in, 100 % = fully out) and pushes 2 s more at the ends - the actuator's own
+  end/limit switches stop the motor there. Times are `ACT_EXTEND_MS` / `ACT_RETRACT_MS` in
+  `rover_base.ino`.
+- Test (Serial Monitor, 115200, "Newline", battery ON): `A E` → it must EXTEND, the `A <pos> 1` lines
+  count up to 100. `A R` → retracts. `A S` → stop. Extends when you typed `A R`? Swap M1A/M1B (or set
+  `INVERT_ACTUATOR = true`). The 15D test buttons (M1A/M1B) move it by hand too.
+- From ROS: `ros2 topic pub --once /actuator/command std_msgs/msg/String "{data: extend}"`
+  (`retract`, `home`, `stop`, or a % like `"50"`); position on `/actuator/position` (0.0-1.0).
 
 ---------------------------------------------------------------------------------------------------
 ## STEP 2 – Put the program on the Arduino
@@ -153,6 +180,9 @@ Terminal 2 (drive with the keyboard, HOLD the key down: `i` forward, `,` back, `
 source ~/rover_ws/rover_env.sh
 ros2 run teleop_twist_keyboard teleop_twist_keyboard --ros-args -p stamped:=true -r cmd_vel:=/diff_drive_controller/cmd_vel
 ```
+**`i` drives BACKWARD and `j` turns RIGHT?** (both swapped) -> in `src/rover_hardware/config/rover_base.yaml`
+set `invert_drive: true`, restart terminal 1. (`q`/`z` in the teleop window = faster/slower.)
+
 In RViz: the text above the front wheels shows the **real encoder ticks, rpm and metres**,
 the wheels of the 3-D model turn, and the model moves with the real rover.
 
