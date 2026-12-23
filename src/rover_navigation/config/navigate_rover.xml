@@ -3,6 +3,13 @@
   WITHOUT the BackUp recovery: the stereo camera only looks forward, so driving backwards is
   blind (in testing the rover reversed into an unseen rock). Recoveries: clear costmaps,
   turn 90 deg on the spot (slow skid-steer turn -> 25 s allowed), wait.
+
+  KEEP GOING UNTIL THE GOAL (23-Dec): paths only use floor the camera has seen, so for a goal on
+  unseen floor the path (blue line) ends at the edge of the seen floor. Reaching that end is NOT
+  "arrived": FollowUntilGoal waits 1 s (the camera map catches up, the path is replanned every
+  second) and follows the new, longer path - until GoalReached (rover within goal_reached_tol =
+  0.4 m of the real goal, checked each time a path end is reached; the controller itself stops
+  within 0.15 m). So ONE click in RViz takes the rover all the way.
 -->
 <root BTCPP_format="4" main_tree_to_execute="MainTree">
   <BehaviorTree ID="MainTree">
@@ -19,13 +26,26 @@
             </Sequence>
           </RecoveryNode>
         </RateController>
-        <RecoveryNode number_of_retries="1" name="FollowPath">
-          <FollowPath path="{path}" controller_id="{selected_controller}" error_code_id="{follow_path_error_code}"/>
-          <Sequence>
-            <WouldAControllerRecoveryHelp error_code="{follow_path_error_code}"/>
-            <ClearEntireCostmap name="ClearLocalCostmap-Context" service_name="local_costmap/clear_entirely_local_costmap"/>
-          </Sequence>
-        </RecoveryNode>
+        <!-- loop: follow the path; at its end: at the REAL goal? -> done, else wait 1 s and follow
+             the replanned (longer) path. FollowPath failing -> leave the loop as before. -->
+        <Fallback name="FollowUntilGoal">
+          <KeepRunningUntilFailure>
+            <Sequence>
+              <RecoveryNode number_of_retries="1" name="FollowPath">
+                <FollowPath path="{path}" controller_id="{selected_controller}" error_code_id="{follow_path_error_code}"/>
+                <Sequence>
+                  <WouldAControllerRecoveryHelp error_code="{follow_path_error_code}"/>
+                  <ClearEntireCostmap name="ClearLocalCostmap-Context" service_name="local_costmap/clear_entirely_local_costmap"/>
+                </Sequence>
+              </RecoveryNode>
+              <Inverter>
+                <GoalReached goal="{goal}" global_frame="map" robot_base_frame="base_footprint"/>
+              </Inverter>
+              <Sleep msec="1000"/>
+            </Sequence>
+          </KeepRunningUntilFailure>
+          <GoalReached goal="{goal}" global_frame="map" robot_base_frame="base_footprint"/>
+        </Fallback>
       </PipelineSequence>
       <Sequence>
         <Fallback>

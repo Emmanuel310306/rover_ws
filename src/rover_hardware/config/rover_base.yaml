@@ -4,6 +4,13 @@ rover_base:
     baud: 115200
     counts_per_motor_rev: 48.0  # MUST match rover_encoders/config/encoders.yaml
     gear_ratio: 52.1
+    # MEASURED encoder counts for ONE full WHEEL turn (Serial Monitor: mark the wheel, turn it once
+    # by hand, read the change of the E-line number). 0 = use 48 x 52.1 = 2500.8 above.
+    counts_per_wheel_rev: 0.0
+    # encoder distance x distance_scale = real distance. You normally do NOT set this: real_nav
+    # starts wheel_scale, which compares the encoder distance with the ZED camera's while the
+    # rover drives straight, corrects it live and saves it (~/rover_maps/wheel_scale.yaml).
+    distance_scale: 1.0
     # ---- CALIBRATION (real rover on the floor) - see HARDWARE_GUIDE.md STEP 8 ----
     # Real rover drives LESS far than RViz shows -> make wheel_radius SMALLER:
     #     new wheel_radius = 0.075 x (real distance) / (distance shown by odom_check)

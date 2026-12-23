@@ -60,6 +60,30 @@ class GoToZone(Node):
         wyaw = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
         mx = t.transform.translation.x + math.cos(wyaw) * gx - math.sin(wyaw) * gy
         my = t.transform.translation.y + math.sin(wyaw) * gx + math.cos(wyaw) * gy
+        print(f'Going to {name}: arena ({gx:.2f}, {gy:.2f}) ...', flush=True)
+        # known floor only: while the goal is on floor the camera has not seen yet, Nav2's path
+        # ends at the edge of the seen floor (facing the goal) -> continue from there
+        best, stuck = float('inf'), 0
+        while True:
+            status = self.send(mx, my)
+            if status != 4:
+                print(f'>>> FAILED to reach {name} (status {status})', flush=True)
+                return False
+            r = self.lookup('map', 'base_footprint')
+            dist = math.hypot(mx - r.transform.translation.x, my - r.transform.translation.y)
+            if dist <= 0.45:
+                print(f'>>> ARRIVED at {name}', flush=True)
+                return True
+            best, stuck = (dist, 0) if dist < best - 0.2 else (best, stuck + 1)
+            if stuck >= 3:
+                print(f'>>> stopped {dist:.1f} m from {name}: no seen floor closer to it '
+                      '(blocked? camera not seeing the floor?)', flush=True)
+                return False
+            print(f'   at the edge of the seen floor, {dist:.1f} m from {name}: looking further',
+                  flush=True)
+            time.sleep(1.0)
+
+    def send(self, mx, my):
         # face the direction of travel
         r = self.lookup('map', 'base_footprint')
         rx, ry = r.transform.translation.x, r.transform.translation.y
@@ -72,24 +96,19 @@ class GoToZone(Node):
         goal.pose.pose.position.x, goal.pose.pose.position.y = mx, my
         goal.pose.pose.orientation.z, goal.pose.pose.orientation.w = yaw_to_quat(yaw)
 
-        print(f'Going to {name}: arena ({gx:.2f}, {gy:.2f}) ...', flush=True)
         if not self.client.wait_for_server(timeout_sec=20.0):
             print('Nav2 is not running (no navigate_to_pose server).')
-            return False
+            return None
         send = self.client.send_goal_async(goal, feedback_callback=self.feedback)
         rclpy.spin_until_future_complete(self, send)
         handle = send.result()
         if not handle.accepted:
             print('Goal REJECTED by Nav2.')
-            return False
+            return None
         self.last_print = 0.0
         res = handle.get_result_async()
         rclpy.spin_until_future_complete(self, res)
-        status = res.result().status
-        ok = status == 4   # STATUS_SUCCEEDED
-        print(f'>>> {"ARRIVED at " + name if ok else "FAILED to reach " + name} (status {status})',
-              flush=True)
-        return ok
+        return res.result().status          # 4 = STATUS_SUCCEEDED
 
     def feedback(self, fb):
         now = self.get_clock().now().nanoseconds * 1e-9

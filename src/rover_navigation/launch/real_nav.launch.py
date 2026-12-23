@@ -2,26 +2,45 @@
 REAL ROVER: camera navigation with the ZED 2 + Arduino Mega. One command:
 
     source ~/rover_ws/rover_env.sh
-    ros2 launch rover_navigation real_nav.launch.py
-    ros2 launch rover_navigation real_nav.launch.py port:=/dev/ttyACM1 cam_x:=0.20 cam_z:=0.55
+    ros2 launch rover_navigation real_nav.launch.py mission:=true
 
-Then (2nd terminal):  ros2 run rover_navigation go_to_zone excavation      (one goal)
-                 or:  ros2 run rover_navigation mission                    (cycles until Ctrl+C)
+  -> EVERYTHING in one process: camera tilt/height measured from the floor (auto calibration),
+     camera map built + stored WHILE driving, straight-line paths, rocks / bricks / pits avoided,
+     and the loop start -> excavation -> construction -> excavation -> ... until Ctrl+C.
+     Rover in the Starting zone centre, FACING the Excavation zone, floor in front clear.
+
+Without mission:=true it only starts the rover; then RViz "Nav2 Goal", or (2nd terminal)
+      ros2 run rover_navigation go_to_zone excavation      (one goal)
+      ros2 run rover_navigation mission                    (the loop)
 
 OPTIONS
+  mission:=true          start the zone loop automatically: start -> excavation (wait 30 s) ->
+                         construction (wait 30 s) -> excavation -> ... until Ctrl+C
+                         (zone_wait:=20 = other wait, actuator:=true = dig/dump during the wait,
+                         run_time:=600 = stop after 10 min, back_out:=false = never reverse)
+  auto_calibrate:=false  do not measure the camera tilt at the start (use the saved values)
   speed:=0.4             driving speed m/s (default 0.25, max 0.74 = motors flat out)
   turn_speed:=1.5        spin-turn speed rad/s (default 2.8 = motors flat out)
                          change WHILE driving:  ros2 run rover_navigation set_speed 0.4 [1.5]
+  wheel_scale:=false     do not correct the encoder distance with the camera (default: the
+                         encoder distance is compared with the ZED camera's while driving
+                         straight and corrected live, saved in ~/rover_maps/wheel_scale.yaml)
   odom_source:=wheel_imu rover position from wheel encoders + ZED gyroscope only
                          (default 'fused' = encoders + gyroscope + camera images)
   invert_drive:=true     forward/back AND left/right swapped? reverses the motors in software
   new_map:=false         continue the LAST run's camera map (or database:=<file.db>)
-  live_map:=true         Nav2 also plans on the camera map being built (remembers obstacles;
-                         default false = fading voxels only - drift cannot create fake walls)
+  live_map:=false        Nav2 plans WITHOUT the camera map being built (default: with it, so
+                         obstacles seen earlier in the run are remembered)
   stored_map:=last       navigate on the newest STORED RUN (every run is stored live)
   stored_map:=my_map     NAVIGATE ON A SAVED MAP (from: ros2 run rover_navigation save_map my_map):
                          RTAB-Map only localizes in it (map not changed), Nav2 plans on it + the
                          arena walls. Start the rover where the mapping run started.
+  known_only:=false      also plan over floor the camera has NOT seen. Default (true): the
+                         blue path is ONLY on floor the camera has seen; a goal on unseen floor
+                         -> the path ends at the edge of the seen floor nearest the goal, the
+                         rover drives there facing the goal, and the path grows as it sees more
+CAMERA MOUNT: tilt + height come from ~/rover_maps/camera_mount.yaml
+                         (measure: ros2 run rover_navigation camera_calibrate), or cam_*:= args
 CAMERA MAP: every run is stored automatically in ~/rover_maps/runs/run_<date>_<time>.db
   export it (2-D + coloured 3-D):  ros2 run rover_navigation save_map <name>
 
@@ -43,6 +62,7 @@ Monitor CLOSED (only one program can use the USB port).
 STOP: Ctrl+C here stops everything; the Arduino stops the motors 0.5 s after the last command.
 """
 import glob
+import math
 import os
 import shutil
 import time
@@ -52,7 +72,8 @@ import yaml
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (DeclareLaunchArgument, GroupAction, IncludeLaunchDescription,
-                            OpaqueFunction, TimerAction)
+                            OpaqueFunction, RegisterEventHandler, TimerAction)
+from launch.event_handlers import OnProcessIO
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import Command, LaunchConfiguration
@@ -60,6 +81,8 @@ from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
 from rover_navigation import stored_map
+from rover_navigation.camera_mount import MOUNT_FILE, load_mount
+from rover_navigation.wheel_scale import encoder_settings, load_scale
 
 Z = '/zed/zed_node/'
 MAX_SPEED = 0.74      # m/s  : wheels 94 rpm x 0.075 m radius
@@ -77,8 +100,23 @@ def setup(context):
         PythonLaunchDescriptionSource(path), launch_arguments=args.items())])
 
     # ---- camera mount on the rover (from base_footprint = ground, centre between the wheels) ----
-    cx, cy, cz, cp = (float(lc(n)) for n in ('cam_x', 'cam_y', 'cam_z', 'cam_pitch'))
-    level = abs(cp) < 1e-6
+    # calibration file (camera_calibrate), overridden by any cam_*:= launch argument
+    mount, mount_src = load_mount()
+    given = [n for n in mount if lc(n)]
+    for n in given:
+        mount[n] = float(lc(n))
+    cx, cy, cz, cp, cr = (mount[n] for n in ('cam_x', 'cam_y', 'cam_z', 'cam_pitch', 'cam_roll'))
+    print(f'[real_nav] camera mount: x {cx:.3f} y {cy:.3f} height {cz:.3f} m, tilt down '
+          f'{math.degrees(cp):.1f} deg, sideways {math.degrees(cr):.1f} deg  (from {mount_src}'
+          + (f'; launch args: {", ".join(given)}' if given else '') + ')')
+    level = abs(cp) < 1e-6 and abs(cr) < 1e-6
+
+    # ---- encoder distance scale: measured against the ZED camera (wheel_scale), saved ----
+    base_yaml = os.path.join(hw, 'config', 'rover_base.yaml')
+    enc_cpr, enc_r = encoder_settings(base_yaml)
+    dist_scale, scale_src = load_scale(enc_cpr, enc_r)
+    print(f'[real_nav] encoders: {enc_cpr:.1f} counts per wheel turn, wheel radius {enc_r:.3f} m, '
+          f'distance scale {dist_scale:.3f} ({scale_src})')
     # ZED settings for the rover, written for this launch (mount pose depends on the arguments)
     override = os.path.expanduser('~/.ros/zed_rover_override.yaml')
     os.makedirs(os.path.dirname(override), exist_ok=True)
@@ -112,6 +150,7 @@ def setup(context):
         new_map = False
         print(f'[real_nav] NAVIGATING ON STORED MAP {database} (localization only, not changed)'
               f'\n[real_nav] Nav2 map = {stored_yaml} + arena walls')
+        stored_map.check_calibration(database)
     elif lc('database') == 'auto':
         if new_map:
             name = time.strftime('run_%Y%m%d_%H%M%S')
@@ -136,7 +175,9 @@ def setup(context):
         os.symlink(database, latest)
         print(f'[real_nav] camera map of this run (stored live): {os.path.dirname(database)}/'
               + ('  (new)' if new_map else '  (continued)'))
-    live = lc('live_map') == 'true' and not stored
+    run_mission = lc('mission') == 'true'
+    live_opt = lc('live_map')
+    live = live_opt in ('true', 'auto', '') and not stored
 
     # ---- rover position source (EKF): wheels + gyro [+ camera images] ----
     with open(os.path.join(nav, 'config', 'ekf_real.yaml')) as f:
@@ -179,11 +220,17 @@ def setup(context):
         vs['max_velocity'][2], vs['min_velocity'][2] = w, -w
     print(f"[real_nav] speed {fp['desired_linear_vel']:.2f} m/s, "
           f"spin turns {fp['rotate_to_heading_angular_vel']:.2f} rad/s")
+    known_only = lc('known_only') == 'true'
     if stored:
-        nav_params = stored_map.add_stored_layer(nav_params)
+        nav_params = stored_map.add_stored_layer(nav_params, known_only)
+        print('[real_nav] paths: STRAIGHT lines, ' + ('ONLY on floor the stored map has seen'
+              if known_only else 'also over unmapped floor (known_only:=false)'))
     elif live:
-        nav_params = stored_map.add_live_layer(nav_params)
-        print('[real_nav] Nav2 also plans on the live camera map (remembers what it saw)')
+        nav_params = stored_map.add_live_layer(nav_params, known_only)
+        print('[real_nav] paths: STRAIGHT lines on the live camera map, ' + (
+            'ONLY on floor the camera has seen (the path ends at the edge of the seen floor and '
+            'grows as the camera sees more)' if known_only else 'also over unseen floor '
+            '(known_only:=false)'))
     nav_params_file = os.path.expanduser('~/.ros/nav2_params_real.yaml')
     with open(nav_params_file, 'w') as f:
         f.write('# written by real_nav.launch.py - edit config/nav2_params.yaml / nav2_real.yaml\n')
@@ -193,15 +240,67 @@ def setup(context):
         Command(['xacro ', os.path.join(desc, 'urdf', 'rover.urdf.xacro')]), value_type=str)
     sx, sy, syaw = lc('start_x'), lc('start_y'), lc('start_yaw')
 
+    # ---- camera mount + auto calibration ----
+    # explicit cam_z / cam_pitch / cam_roll on the launch line = "use exactly these" (no measuring)
+    auto_cal = lc('auto_calibrate') == 'true' and not {'cam_z', 'cam_pitch', 'cam_roll'} & set(given)
+    mount_node = Node(
+        package='rover_navigation', executable='camera_mount', name='camera_mount', output='screen',
+        parameters=[{**mount, 'auto_calibrate': auto_cal, 'save': True,
+                     'calibrated_before': os.path.isfile(MOUNT_FILE),
+                     'depth_topic': Z + 'depth/depth_registered',
+                     'camera_info_topic': Z + 'rgb/color/rect/camera_info'}])
+    print('[real_nav] camera tilt + height: ' + ('MEASURED from the floor at the start (keep the '
+          'floor in front of the camera clear)' if auto_cal else 'saved / given values'))
+
+    # ---- after the mount is READY: VSLAM, Nav2, mission ----
+    vslam_action = inc(os.path.join(nav, 'launch', 'vslam.launch.py'), {
+        'use_sim_time': 'false', 'visual_odometry': 'false',
+        'base_frame': 'base_footprint', 'odom_frame': 'odom', 'force_3dof': 'true',
+        'new_map': 'true' if new_map else 'false', 'database': database,
+        'localization': 'true' if stored else 'false',
+        'grid_3d': 'true',     # keep a COLOURED 3-D map (/cloud_map) - stays, does not fade
+        'rgb_topic': Z + 'rgb/color/rect/image',
+        'depth_topic': Z + 'depth/depth_registered',
+        'camera_info_topic': Z + 'rgb/color/rect/camera_info'})
+    nav_action = inc(os.path.join(nav, 'launch', 'navigation.launch.py'),
+                     {'use_sim_time': 'false', 'map': lc('map'), 'params_file': nav_params_file})
+    mission_actions = [TimerAction(period=12.0, actions=[Node(
+        package='rover_navigation', executable='mission', name='mission', output='screen',
+        emulate_tty=True,
+        parameters=[{'actuator': lc('actuator') == 'true',
+                     'run_time': float(lc('run_time') or 0.0),
+                     'zone_wait': float(lc('zone_wait') or 30.0),
+                     'back_out': lc('back_out') == 'true'}])])] if run_mission else []
+    if run_mission:
+        print(f"[real_nav] MISSION starts by itself: start -> excavation (wait {lc('zone_wait')} s) "
+              f"-> construction (wait {lc('zone_wait')} s) -> excavation -> ... (Ctrl+C here "
+              'stops everything)')
+    started = []
+
+    def start_rest():
+        if started:
+            return []
+        started.append(True)
+        return [vslam_action, TimerAction(period=4.0, actions=[nav_action])] + mission_actions
+
+    def on_mount_output(event):
+        return start_rest() if b'CAMERA MOUNT READY' in event.text else None
+
     return [
         Node(package='robot_state_publisher', executable='robot_state_publisher',
              parameters=[{'robot_description': robot_description}]),
         # Arduino bridge: drives the wheels; wheel odometry only as a topic (the EKF fuses it)
         Node(package='rover_hardware', executable='rover_base', output='screen',
-             parameters=[os.path.join(hw, 'config', 'rover_base.yaml'),
-                         {'port': lc('port'), 'publish_tf': False, 'odom_frame': 'wheel_odom'}]
+             parameters=[base_yaml,
+                         {'port': lc('port'), 'publish_tf': False, 'odom_frame': 'wheel_odom',
+                          'distance_scale': dist_scale}]
                         + ([{'invert_drive': lc('invert_drive') == 'true'}] if lc('invert_drive') else []),
              remappings=[('diff_drive_controller/odom', '/wheel/odom')]),
+        # encoder distance <-> ZED camera distance: corrects rover_base's distance_scale live
+        Node(package='rover_navigation', executable='wheel_scale', output='screen',
+             parameters=[{'start_scale': dist_scale, 'counts_per_wheel_rev': enc_cpr,
+                          'wheel_radius': enc_r}],
+             condition=IfCondition(LaunchConfiguration('wheel_scale'))),
         # ZED 2: images, depth, visual-inertial odometry + IMU (no TF: the EKF publishes odom)
         inc(os.path.join(zed, 'launch', 'zed_camera.launch.py'),
             {'camera_model': 'zed2', 'publish_tf': 'false', 'publish_map_tf': 'false',
@@ -214,33 +313,25 @@ def setup(context):
         Node(package='tf2_ros', executable='static_transform_publisher', name='odom_to_zed_odom',
              arguments=['--x', str(cx), '--y', str(cy), '--z', str(cz),
                         '--frame-id', 'odom', '--child-frame-id', 'zed_odom']),
-        Node(package='tf2_ros', executable='static_transform_publisher', name='camera_mount',
-             arguments=['--x', str(cx), '--y', str(cy), '--z', str(cz), '--pitch', str(cp),
-                        '--frame-id', 'base_footprint', '--child-frame-id', 'zed_camera_link']),
+        # where the camera sits (TF base_footprint -> zed_camera_link); at the start it measures
+        # the tilt + height from the floor in front (auto calibration), then says READY
+        mount_node,
         # arena (world) -> map: the map starts at the rover's start pose
         Node(package='tf2_ros', executable='static_transform_publisher', name='world_to_map',
              arguments=['--x', sx, '--y', sy, '--z', '0', '--yaw', syaw,
                         '--frame-id', 'world', '--child-frame-id', 'map']),
         Node(package='rover_gazebo', executable='arena_marker.py'),
-        # VSLAM on top of the ZED odometry, + depth points, floor removal (obstacles)
-        TimerAction(period=12.0, actions=[inc(os.path.join(nav, 'launch', 'vslam.launch.py'), {
-            'use_sim_time': 'false', 'visual_odometry': 'false',
-            'base_frame': 'base_footprint', 'odom_frame': 'odom', 'force_3dof': 'true',
-            'new_map': 'true' if new_map else 'false', 'database': database,
-            'localization': 'true' if stored else 'false',
-            'grid_3d': 'true',     # keep a COLOURED 3-D map (/cloud_map) - stays, does not fade
-            'rgb_topic': Z + 'rgb/color/rect/image',
-            'depth_topic': Z + 'depth/depth_registered',
-            'camera_info_topic': Z + 'rgb/color/rect/camera_info'})]),
-        # Nav2 with the walls map
-        TimerAction(period=16.0, actions=[inc(os.path.join(nav, 'launch', 'navigation.launch.py'),
-                                              {'use_sim_time': 'false', 'map': lc('map'),
-                                               'params_file': nav_params_file})]),
+        # mapping + Nav2 (+ mission) start when the camera mount is READY (or after 60 s anyway)
+        RegisterEventHandler(OnProcessIO(target_action=mount_node, on_stdout=on_mount_output,
+                                         on_stderr=on_mount_output)),
+        TimerAction(period=60.0, actions=[OpaqueFunction(function=lambda ctx: start_rest())]),
         Node(package='rviz2', executable='rviz2', output='log',
              arguments=['-d', os.path.join(nav, 'rviz', 'nav_real.rviz')],
              condition=IfCondition(LaunchConfiguration('rviz'))),
-    ] + (stored_map.map_server_nodes(stored_yaml, False) if stored else []) + (
-        [stored_map.combiner_node('/stored_map' if stored else '/vslam_map', False)]
+    ] + (
+        [stored_map.combiner_node('/stored_map' if stored else '/vslam_map', False,
+                                  known_only=known_only,
+                                  stored_yaml=stored_yaml or '')]
         if (stored or live) else []) + ([
         # store the 2-D + coloured 3-D map WHILE driving (every 30 s + on Ctrl+C)
         Node(package='rover_navigation', executable='live_map_saver', output='screen',
@@ -254,12 +345,16 @@ def generate_launch_description():
     return LaunchDescription([
         DeclareLaunchArgument('port', default_value='/dev/ttyACM0', description='Arduino USB port'),
         # ZED mount: zed_camera_link (centre of the camera's bottom screw hole) relative to the
-        # ground point under the centre of the 4 wheels. MEASURE on the real rover.  <-- TUNE
-        DeclareLaunchArgument('cam_x', default_value='0.175', description='m forward'),
-        DeclareLaunchArgument('cam_y', default_value='0.0', description='m to the left'),
-        DeclareLaunchArgument('cam_z', default_value='0.56', description='m above the ground'),
-        DeclareLaunchArgument('cam_pitch', default_value='0.0',
-                              description='rad, + = tilted DOWN (keep 0 if possible)'),
+        # ground point under the centre of the 4 wheels. Empty = ~/rover_maps/camera_mount.yaml
+        # (measured from the floor at every start), else camera_mount.DEFAULTS (measured on
+        # 23-Dec: 0.175 / 0 / 0.615 m, 19.3 deg down)
+        DeclareLaunchArgument('cam_x', default_value='', description='m forward (tape)'),
+        DeclareLaunchArgument('cam_y', default_value='', description='m to the left (tape)'),
+        DeclareLaunchArgument('cam_z', default_value='', description='m above the ground'),
+        DeclareLaunchArgument('cam_pitch', default_value='',
+                              description='rad, + = tilted DOWN'),
+        DeclareLaunchArgument('cam_roll', default_value='',
+                              description='rad, + = tilted to the right (left side up)'),
         # start pose in the arena (centre of the Starting zone, facing the Excavation zone)
         DeclareLaunchArgument('start_x', default_value='1.0'),
         DeclareLaunchArgument('start_y', default_value='4.0'),
@@ -268,13 +363,30 @@ def generate_launch_description():
         DeclareLaunchArgument('new_map', default_value='true',
                               description='true = start an empty camera map, false = continue '
                                           'the map in "database"'),
-        DeclareLaunchArgument('live_map', default_value='false',
-                              description='true = Nav2 also plans on the camera map being built '
-                                          '(obstacles seen during the run are remembered; any '
-                                          'position drift becomes permanent wrong walls)'),
+        DeclareLaunchArgument('mission', default_value='false',
+                              description='true = start the zone loop automatically: start -> '
+                                          'excavation -> construction -> excavation -> ...'),
+        DeclareLaunchArgument('actuator', default_value='false',
+                              description='mission: true = dig / dump with the linear actuator'),
+        DeclareLaunchArgument('run_time', default_value='0',
+                              description='mission: seconds, 0 = until Ctrl+C'),
+        DeclareLaunchArgument('zone_wait', default_value='30',
+                              description='mission: seconds the rover stays at each zone'),
+        DeclareLaunchArgument('back_out', default_value='true',
+                              description='mission: rover wedged next to a wall / rock (cannot '
+                                          'turn) -> reverse 30 cm slowly the way it came'),
+        DeclareLaunchArgument('auto_calibrate', default_value='true',
+                              description='measure the camera tilt + height from the floor at '
+                                          'the start (rover facing open floor)'),
+        DeclareLaunchArgument('live_map', default_value='auto',
+                              description='Nav2 plans on the camera map being built (obstacles '
+                                          'seen during the run are remembered). auto = true'),
         DeclareLaunchArgument('stored_map', default_value='',
                               description='navigate on a saved map: name from save_map '
                                           '(~/rover_maps/<name>/) or a .db path'),
+        DeclareLaunchArgument('known_only', default_value='true',
+                              description='paths only on floor the camera has seen (not seen = '
+                                          'obstacle; live map: the path grows as it sees more)'),
         DeclareLaunchArgument('database', default_value='auto',
                               description='camera map file. auto = ~/rover_maps/runs/run_<date>.db '
                                           '(a saved one: ~/rover_maps/<name>/<name>.db)'),
@@ -282,6 +394,10 @@ def generate_launch_description():
                               description='driving speed m/s (empty = 0.25 from the config, max 0.74)'),
         DeclareLaunchArgument('turn_speed', default_value='',
                               description='spin-turn speed rad/s (empty = 2.8 from the config = max)'),
+        DeclareLaunchArgument('wheel_scale', default_value='true',
+                              description='correct the encoder distance with the ZED camera\'s '
+                                          'while driving straight (saved: ~/rover_maps/'
+                                          'wheel_scale.yaml)'),
         DeclareLaunchArgument('odom_source', default_value='fused',
                               description='fused = encoders + ZED gyro + ZED camera; '
                                           'wheel_imu = encoders + ZED gyro only'),

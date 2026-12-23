@@ -1,6 +1,7 @@
 <?xml version="1.0"?>
 <!--
-  TEST VARIANT of arena.sdf: 4 extra rocks on the direct routes (test_rock_*), not in any map.
+  TEST VARIANT of arena.sdf: 4 extra rocks on the direct routes (test_rock_*) and a flat brick
+  (test_brick_0, 6.5 cm high), not in any map.
   Arena world generated from world.STL (SolidWorks export: millimetres, Y-up).
   ARENA FRAME (world origin): inner corner of the arena at the Construction-Zone corner,
      x along the 9 m side (towards the Excavation Zone), y along the 5 m side, z up, floor top = 0.
@@ -94,6 +95,9 @@
       <link name="test_rock_1"><pose>5.8 2.9 0.173 0 0 0</pose><visual name="tex"><geometry><cylinder><radius>0.179</radius><length>0.35</length></cylinder></geometry><material><diffuse>1 1 1 1</diffuse><ambient>0.9 0.9 0.9 1</ambient><pbr><metal><albedo_map>model://arena/materials/textures/rock.jpg</albedo_map><roughness>0.95</roughness><metalness>0</metalness></metal></pbr></material></visual><collision name="c"><geometry><cylinder><radius>0.175</radius><length>0.346</length></cylinder></geometry></collision></link>
       <link name="test_rock_2"><pose>4.3 2.2 0.173 0 0 0</pose><visual name="tex"><geometry><cylinder><radius>0.179</radius><length>0.35</length></cylinder></geometry><material><diffuse>1 1 1 1</diffuse><ambient>0.9 0.9 0.9 1</ambient><pbr><metal><albedo_map>model://arena/materials/textures/rock.jpg</albedo_map><roughness>0.95</roughness><metalness>0</metalness></metal></pbr></material></visual><collision name="c"><geometry><cylinder><radius>0.175</radius><length>0.346</length></cylinder></geometry></collision></link>
       <link name="test_rock_3"><pose>2.4 1.6 0.173 0 0 0</pose><visual name="tex"><geometry><cylinder><radius>0.179</radius><length>0.35</length></cylinder></geometry><material><diffuse>1 1 1 1</diffuse><ambient>0.9 0.9 0.9 1</ambient><pbr><metal><albedo_map>model://arena/materials/textures/rock.jpg</albedo_map><roughness>0.95</roughness><metalness>0</metalness></metal></pbr></material></visual><collision name="c"><geometry><cylinder><radius>0.175</radius><length>0.346</length></cylinder></geometry></collision></link>
+      <!-- TEST: a BRICK lying flat (0.22 x 0.105 x 0.065 m) on the excavation -> construction route,
+           lower than a rock: checks that low obstacles are seen (min_obstacle_height 0.04) -->
+      <link name="test_brick_0"><pose>5.6 1.99 0.0325 0 0 1.2</pose><visual name="v"><geometry><box><size>0.22 0.105 0.065</size></box></geometry><material><ambient>0.6 0.25 0.15 1</ambient><diffuse>0.7 0.3 0.2 1</diffuse></material></visual><collision name="c"><geometry><box><size>0.22 0.105 0.065</size></box></geometry></collision></link>
       <!-- textured floor (sand, pebbles, tracks): gives the camera features to track for VSLAM -->
       <link name="floor_texture"><pose>4.5 2.5 0.0005 0 0 0</pose><visual name="v"><geometry><box><size>9.0 5.0 0.001</size></box></geometry><material><diffuse>1 1 1 1</diffuse><ambient>0.9 0.9 0.9 1</ambient><pbr><metal><albedo_map>model://arena/materials/textures/floor_sand.jpg</albedo_map><roughness>0.9</roughness><metalness>0</metalness></metal></pbr></material></visual></link>
       <link name="starting_zone"><pose>1.0 4.0 0.002 0 0 0</pose><visual name="v"><geometry><box><size>2.0 2.0 0.002</size></box></geometry>

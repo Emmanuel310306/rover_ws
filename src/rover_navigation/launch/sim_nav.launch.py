@@ -48,8 +48,10 @@ def stored_or_normal(context):
         db, yml = stored_map.resolve(lc('stored_map'))
         print(f'[sim_nav] NAVIGATING ON STORED MAP {db} (localization only)')
         vslam.update({'localization': 'true', 'new_map': 'false', 'database': db})
-        params = stored_map.add_stored_layer(params)
-        extra = stored_map.map_server_nodes(yml, True) + [stored_map.combiner_node('/stored_map', True)]
+        known_only = lc('known_only') == 'true'
+        params = stored_map.add_stored_layer(params, known_only)
+        extra = [stored_map.combiner_node('/stored_map', True, known_only=known_only,
+                                          stored_yaml=yml)]
     else:
         # every simulation run is stored LIVE in ~/rover_maps/sim_runs/sim_<date>_<time>/
         if lc('new_map') == 'true':
@@ -61,15 +63,25 @@ def stored_or_normal(context):
                           parameters=[{'out_dir': run, 'name': name, 'period': 30.0,
                                        'use_sim_time': True}])]
             print(f'[sim_nav] camera map of this run (stored live): {run}/')
-        if lc('live_map') == 'true':
-            params = stored_map.add_live_layer(params)
-            extra.append(stored_map.combiner_node('/vslam_map', True))
+        if lc('live_map') in ('true', 'auto', ''):
+            known_only = lc('known_only') == 'true'
+            params = stored_map.add_live_layer(params, known_only)
+            extra.append(stored_map.combiner_node('/vslam_map', True, known_only=known_only))
+            print('[sim_nav] paths: STRAIGHT lines, ' + (
+                'ONLY on floor the camera has seen (path ends at the edge of the seen floor and '
+                'grows as the camera sees more)' if known_only else 'also over unseen floor'))
     pf = os.path.expanduser('~/.ros/nav2_params_sim.yaml')
     with open(pf, 'w') as f:
         yaml.safe_dump(params, f, sort_keys=False)
     navargs['params_file'] = pf
+    mission = [TimerAction(period=20.0, actions=[Node(
+        package='rover_navigation', executable='mission', name='mission', output='screen',
+        emulate_tty=True, parameters=[{'use_sim_time': True,
+                                       'run_time': float(lc('run_time') or 0.0),
+                                       'zone_wait': float(lc('zone_wait') or 30.0)}])])] \
+        if lc('mission') == 'true' else []
     return [TimerAction(period=8.0, actions=[inc('vslam.launch.py', vslam)]),
-            TimerAction(period=12.0, actions=[inc('navigation.launch.py', navargs)] + extra)]
+            TimerAction(period=12.0, actions=[inc('navigation.launch.py', navargs)] + extra)] + mission
 
 
 def generate_launch_description():
@@ -85,10 +97,18 @@ def generate_launch_description():
         DeclareLaunchArgument('rviz', default_value='true'),
         DeclareLaunchArgument('headless', default_value='false', description='Gazebo without window'),
         DeclareLaunchArgument('new_map', default_value='true'),
-        DeclareLaunchArgument('live_map', default_value='false',
-                              description='Nav2 also plans on the camera map being built'),
+        DeclareLaunchArgument('mission', default_value='false',
+                              description='true = start the zone loop automatically'),
+        DeclareLaunchArgument('run_time', default_value='0', description='mission: s, 0 = no limit'),
+        DeclareLaunchArgument('zone_wait', default_value='30', description='mission: s at each zone'),
+        DeclareLaunchArgument('live_map', default_value='auto',
+                              description='Nav2 plans on the camera map being built (auto = '
+                                          'true; false = walls map + voxels only, old way)'),
         DeclareLaunchArgument('stored_map', default_value='',
                               description='navigate on a saved map (name from save_map)'),
+        DeclareLaunchArgument('known_only', default_value='true',
+                              description='paths only on floor the camera has seen (live: the '
+                                          'path ends at the edge of the seen floor and grows)'),
         DeclareLaunchArgument('wall_matching', default_value='false',
                               description='true = position from matching the depth camera to '
                                           'the fixed arena walls map'),

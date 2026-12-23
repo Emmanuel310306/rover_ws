@@ -41,7 +41,12 @@ class RoverBase(Node):
         p('baud', 115200)
         p('counts_per_motor_rev', 48.0)
         p('gear_ratio', 52.1)
+        p('counts_per_wheel_rev', 0.0)   # > 0: encoder counts for ONE wheel turn (measured),
+                                         # used instead of counts_per_motor_rev x gear_ratio
         p('wheel_radius', 0.075)
+        # encoder distance x this = real distance. Set LIVE by wheel_scale (compares the encoder
+        # distance with the ZED camera's while driving straight) and saved for the next start.
+        p('distance_scale', 1.0)
         p('wheel_separation', 0.52)
         p('max_wheel_speed', 9.84)       # rad/s (94 rpm)
         p('cmd_timeout', 0.5)            # s
@@ -55,8 +60,11 @@ class RoverBase(Node):
         p('swap_sides', False)
 
         g = lambda n: self.get_parameter(n).value
-        self.cpr = g('counts_per_motor_rev') * g('gear_ratio')
+        self.cpr = g('counts_per_wheel_rev') if g('counts_per_wheel_rev') > 0 else \
+            g('counts_per_motor_rev') * g('gear_ratio')
         self.r = g('wheel_radius')
+        self.scale = float(g('distance_scale'))
+        self.add_on_set_parameters_callback(self.on_params)
         self.sep = g('wheel_separation')
         self.max_w = g('max_wheel_speed')
         self.cmd_timeout = g('cmd_timeout')
@@ -93,9 +101,22 @@ class RoverBase(Node):
         self.running = True
         threading.Thread(target=self.serial_loop, daemon=True).start()
         self.get_logger().info(
-            f'counts per wheel rev = {self.cpr:.1f}, port = {g("port")}'
+            f'counts per wheel rev = {self.cpr:.1f}, distance scale = {self.scale:.3f}, '
+            f'port = {g("port")}'
             + ('  [invert_drive: forward/back and left/right reversed]' if self.sign < 0 else '')
             + ('  [swap_sides: Arduino left/right = rover right/left]' if self.swap else ''))
+
+    def on_params(self, params):
+        """distance_scale can be changed while running (wheel_scale does it)."""
+        from rcl_interfaces.msg import SetParametersResult
+        for prm in params:
+            if prm.name == 'distance_scale':
+                v = float(prm.value)
+                if not 0.5 <= v <= 1.5:
+                    return SetParametersResult(successful=False, reason='must be 0.5 .. 1.5')
+                self.get_logger().info(f'distance scale {self.scale:.3f} -> {v:.3f}')
+                self.scale = v
+        return SetParametersResult(successful=True)
 
     # ---------------- commands -> Arduino ----------------
     def on_cmd(self, msg: TwistStamped):
@@ -231,8 +252,8 @@ class RoverBase(Node):
             self.get_logger().warn('encoder counts jumped (Arduino restarted?) - ignored')
             self.prev_ticks, self.prev_time = (tl, tr), t
             return
-        dl = (tl - self.prev_ticks[0]) / self.cpr * 2 * math.pi * self.r
-        dr = (tr - self.prev_ticks[1]) / self.cpr * 2 * math.pi * self.r
+        dl = (tl - self.prev_ticks[0]) / self.cpr * 2 * math.pi * self.r * self.scale
+        dr = (tr - self.prev_ticks[1]) / self.cpr * 2 * math.pi * self.r * self.scale
         self.prev_ticks, self.prev_time = (tl, tr), t
         ds, dth = (dl + dr) / 2.0, (dr - dl) / self.sep
         self.x += ds * math.cos(self.th + dth / 2.0)
@@ -269,10 +290,12 @@ class RoverBase(Node):
         od.twist.twist.linear.x = vx
         od.twist.twist.angular.z = wz
         # uncertainty, used when the wheels are fused with the camera (EKF):
-        # forward speed = good, sideways = 0 (wheels can't slide sideways),
+        # forward speed = fair (wheels slip / spin on sand, encoder scale may be off: the CAMERA
+        # is the main distance source, 23-Dec: real rover stopped short of where RViz showed it),
+        # sideways = 0 (wheels can't slide sideways),
         # turning speed = POOR (4-wheel skid steering slips when it turns)
         c = [0.0] * 36
-        c[0], c[7], c[14], c[21], c[28], c[35] = 0.01, 0.001, 1e3, 1e3, 1e3, 0.5
+        c[0], c[7], c[14], c[21], c[28], c[35] = 0.04, 0.001, 1e3, 1e3, 1e3, 0.5
         od.twist.covariance = c
         p = [0.0] * 36
         p[0], p[7], p[14], p[21], p[28], p[35] = 0.05, 0.05, 1e3, 1e3, 1e3, 0.5

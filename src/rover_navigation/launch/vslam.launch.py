@@ -13,6 +13,9 @@ What it does
   * rtabmap         : VISUAL SLAM. Builds the map, recognises places it has seen before
                       (loop closure) and removes drift -> TF map -> odom and the 2-D map /map.
   * point_cloud_xyz : depth image -> 3-D points /camera/cloud, used by Nav2 to see obstacles.
+  * obstacles_detection : rocks / bricks (things sticking UP from the floor) -> /camera/obstacles
+  * pit_detector    : pit holes (points BELOW the floor) + low obstacles too small for
+                      obstacles_detection (a brick lying flat) -> /camera/hazards
 
 The map database is saved to ~/.ros/rover_vslam.db
   new_map:=true  (default) starts a fresh map each launch
@@ -43,10 +46,13 @@ def nodes(context):
     rtab_params = {
         'use_sim_time': sim,
         'frame_id': base,
-        # visual odometry: /odom topic (exactly synced with the images);
-        # visual_odometry:=false -> odometry from TF odom_frame -> base_frame
-        #   (wheel odometry, or the ZED camera's own visual-inertial odometry)
-        'odom_frame_id': '' if vo else lc('odom_frame'),
+        # odometry from TF odom_frame -> base_frame: visual odometry (+ wheels while it is lost),
+        # or on the real rover the EKF (wheels + ZED gyro + ZED camera).
+        # NOT the /odom topic: when vo_watchdog restarts a lost visual odometry, the first /odom
+        # message has a huge variance and RTAB-Map then starts a NEW, separate map ("Odometry is
+        # reset ... Increment map id") -> the rover's map position jumped metres (23-Dec sim:
+        # 12 restarts = 12 maps, rover boxed in). Through TF the restart is seamless.
+        'odom_frame_id': lc('odom_frame'),
         'subscribe_odom_info': vo,
         'approx_sync': not vo,
         'map_frame_id': 'map',
@@ -74,7 +80,7 @@ def nodes(context):
         'Rtabmap/DetectionRate': '2',            # Hz
         'Optimizer/GravitySigma': '0' if flat == 'true' else '0.3',
         'Grid/Sensor': '1',                      # occupancy grid from the depth image
-        'Grid/RangeMax': '5.0',
+        'Grid/RangeMax': '4.0',                  # far floor is the least accurate
         'Grid/CellSize': '0.05',
         'Grid/RayTracing': 'true',
         'Grid/MaxGroundHeight': '0.05',
@@ -141,6 +147,11 @@ def nodes(context):
                           'Grid/MaxObstacleHeight': '0'}],
              remappings=[('cloud', '/camera/cloud'), ('obstacles', '/camera/obstacles'),
                          ('ground', '/camera/ground')]),
+
+        # PIT HOLES (points BELOW the floor) + LOW obstacles (5-40 cm, e.g. a flat brick)
+        # -> /camera/hazards (Nav2 marks them like rocks)
+        Node(package='rover_navigation', executable='pit_detector', name='pit_detector',
+             output='screen', parameters=[{'use_sim_time': sim, 'base_frame': base}]),
     ] + (wall_matching_nodes(sim, base, depth, info, lc) if walls else [])
 
 

@@ -17,9 +17,14 @@ git clone https://github.com/Emmanuel310306/rover_ws.git ~/rover_ws && cd ~/rove
 ## Real rover - everyday commands
 ```bash
 source ~/rover_ws/rover_env.sh
-ros2 launch rover_navigation real_nav.launch.py                    # map is stored live in ~/rover_maps/runs/
+ros2 launch rover_navigation real_nav.launch.py mission:=true      # ONE COMMAND: calibrate camera, map live, loop
+#   start -> excavation (30 s) -> construction (30 s) -> excavation -> ... (straight lines, avoids rocks/bricks/pits), Ctrl+C stops
+#   paths ONLY on floor the camera has seen: the blue line ends at the edge of the seen floor and grows while driving
+ros2 launch rover_navigation real_nav.launch.py                    # rover only; map is stored live in ~/rover_maps/runs/
 #   RViz "Nav2 Goal": click + drag -> the rover drives there autonomously
-ros2 launch rover_navigation real_nav.launch.py stored_map:=last   # navigate on the newest stored map
+ros2 launch rover_navigation real_nav.launch.py stored_map:=last   # STRAIGHT-LINE paths, only on the stored (known) map
+ros2 run rover_navigation camera_calibrate                         # by hand (real_nav also measures it at every start)
+ros2 run rover_navigation move                                     # type 'x 2' / 'y -1' / 't 90' -> drives that far
 ros2 run rover_navigation set_speed 0.3 1.5                        # speed m/s, spin rad/s (while running)
 ros2 run rover_navigation mission                                  # start -> excavation -> construction loop
 ros2 run rover_navigation save_map my_map                          # name + export a stored run
@@ -32,6 +37,7 @@ Details: [VSLAM_GUIDE.md](VSLAM_GUIDE.md) section 9, wiring: [HARDWARE_GUIDE.md]
 cd ~/rover_ws && colcon build --symlink-install
 source ~/rover_ws/rover_env.sh
 ros2 launch rover_navigation sim_nav.launch.py          # Gazebo + VSLAM + Nav2 + RViz
+ros2 launch rover_navigation sim_nav.launch.py mission:=true   # same + the zone loop starts by itself
 # 2nd terminal (source rover_env.sh first):
 ros2 run rover_navigation mission                       # autonomous cycles, Ctrl+C stops the rover
 ros2 run rover_navigation go_to_zone excavation         # or one goal by hand
@@ -46,7 +52,8 @@ and **[HARDWARE_GUIDE.md](HARDWARE_GUIDE.md)** (Arduino Mega, BTS7960 drivers, e
 | `rover_gazebo` | Arena world from `world.STL` (+ test world with extra rocks), textures, `sim.launch.py`, arena markers |
 | `rover_encoders` | `encoder_sim`, `encoder_monitor` (counts → rpm / distance / RViz text), `encoder_check` |
 | `rover_hardware` | `rover_base` (laptop ↔ Arduino Mega serial bridge, odometry), digital twin (`twin.launch.py`), `odom_check` |
-| `rover_navigation` | VSLAM (`vslam.launch.py`), Nav2 (`navigation.launch.py`, `nav2_params.yaml`), `sim_nav.launch.py`, `mission`, `go_to_zone`, `vo_watchdog`, `make_arena_map`, arena maps, ZED 2 handheld tests |
+| `rover_navigation` | VSLAM (`vslam.launch.py`), Nav2 (`navigation.launch.py`, `nav2_params.yaml`), `sim_nav.launch.py`, `real_nav.launch.py`, `mission`, `go_to_zone`, `move`, `camera_calibrate`, `camera_mount` (auto tilt/height at start), `pit_detector` (pits + flat bricks), `map_combiner` (known-floor planning map), `wheel_scale` (encoder distance corrected by the camera), `vo_watchdog`, `make_arena_map`, arena maps, ZED 2 handheld tests |
+| `rover_planner` | Nav2 planner plugin `StraightLinePlanner`: one straight line to the goal, straight segments around obstacles, only on seen floor (path to the edge of the seen floor while the goal is not seen yet) (C++) |
 | `firmware/` | Arduino Mega sketches: `rover_base.ino` (ROS bridge, wheel PID) and test sketches |
 
 Not in this repository: the ZED ROS 2 driver (build `stereolabs/zed-ros2-wrapper` v5.6.1 in `~/zed_ws`,

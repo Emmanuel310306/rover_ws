@@ -29,5 +29,10 @@ setup(
         'set_speed = rover_navigation.set_speed:main',
         'live_map_saver = rover_navigation.live_map_saver:main',
         'map_combiner = rover_navigation.map_combiner:main',
+        'move = rover_navigation.move:main',
+        'wheel_scale = rover_navigation.wheel_scale:main',
+        'pit_detector = rover_navigation.pit_detector:main',
+        'camera_calibrate = rover_navigation.camera_calibrate:run',
+        'camera_mount = rover_navigation.camera_mount_node:main',
     ]},
 )

@@ -257,6 +257,11 @@ arena fight each other, so the rover gets spawned into / shown from the wrong on
 
 ---------------------------------------------------------------------------------------------------
 ## STEP 8 – Calibrate distance and turning (real rover ON THE FLOOR)
+**Camera first:** `ros2 run rover_navigation camera_calibrate` (with real_nav running, rover on flat
+floor, 2 m of empty floor ahead) measures how the ZED is tilted and how high it is, and saves it to
+`~/rover_maps/camera_mount.yaml` - see VSLAM_GUIDE.md section 9 Step 2. A wrong camera tilt marks
+the floor as obstacles; that is NOT fixed by the wheel numbers below.
+
 All calibration is in ONE file: `src/rover_hardware/config/rover_base.yaml`
 (RViz and Gazebo both follow it; Gazebo copies RViz's motion and corrects its own drift).
 After changing it: Ctrl+C the launch and start it again (no rebuild needed).
@@ -269,6 +274,24 @@ source ~/rover_ws/rover_env.sh
 ros2 run rover_hardware odom_check
 ```
 `odom_check` starts at 0 and shows what the rover THINKS it did. Restart it (Ctrl+C, run again) before each test.
+
+### 8-0. Encoder counts for ONE wheel turn (do this first)
+1. Arduino IDE Serial Monitor (115200 baud, real_nav NOT running): the `E` lines show the encoder
+   counts (first number = left, second = right).
+2. Put a tape mark on a wheel with an encoder, turn that wheel by hand exactly ONE full turn
+   forwards, and read how much its number changed (do it twice, take the average).
+3. Put that number in `rover_base.yaml`: `counts_per_wheel_rev: <number>`
+   (0 = the old 48 x 52.1 = 2500.8). The camera-measured correction below then starts again.
+
+### Automatic: the CAMERA corrects the distance (real_nav, 23-Dec)
+In RViz the rover reached the end of the arena while the real rover stopped before it: the
+encoders said it had driven further than it really had (slip on sand, counts not exact). Now
+`real_nav` starts **wheel_scale**: while the rover drives straight it compares the encoder distance
+with the ZED camera's own tracking (the camera is the reference) and corrects the encoder distance
+LIVE, e.g. log `encoders 3.62 m, camera 3.10 m -> encoders count 17 % too far: distance scale
+1.000 -> 0.856 (saved)`. Saved in `~/rover_maps/wheel_scale.yaml` (the next start begins with it;
+delete it to measure again). The rover position (EKF) also trusts the camera more than the wheels
+for distance. 8a below by hand is still a good check (`wheel_scale:=false` switches it off).
 
 ### 8a. Distance -> wheel_radius
 1. Mark the floor at the front wheel. Restart odom_check.

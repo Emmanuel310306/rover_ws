@@ -201,6 +201,47 @@ sudo apt install -y linux-modules-nvidia-595-open-generic-hwe-24.04 nvidia-drive
 then reboot.
 
 ## 9. REAL ROVER - step by step
+
+**ONE COMMAND does the whole job** (23-Dec): rover in the **Starting zone centre, facing the
+Excavation zone**, floor in front of the camera clear, then
+```bash
+source ~/rover_ws/rover_env.sh
+ros2 launch rover_navigation real_nav.launch.py mission:=true
+```
+In ONE process, automatically:
+1. **camera calibration** - the ZED's tilt + height are measured from the arena floor in front of it
+   (`camera_mount`, log: `CAMERA MOUNT READY`) and saved for next time;
+2. **mapping starts** (RTAB-Map) - the camera map is built and stored WHILE driving
+   (`~/rover_maps/runs/run_<date>_<time>/`), no separate mapping drive;
+3. **Nav2 + the loop**: start -> excavation (**wait 30 s**) -> construction (**wait 30 s**) ->
+   excavation (wait 30 s) -> construction (wait 30 s) -> ... with **straight-line paths**; rocks, bricks and pit holes seen by the camera are avoided with
+   straight segments and REMEMBERED in the map being stored (the next trips plan around them).
+   A zone that cannot be reached is retried until it works.
+   **The path (blue line) is ONLY on floor the camera has already seen** - the whole arena is
+   never mapped first. At the start only the floor in front of the camera is known, so the blue
+   line ends at the EDGE of the seen floor; the rover drives along it looking ahead, the camera sees
+   more floor, and the line grows (every second) until it reaches the zone. How the edge point is
+   chosen: a route to the zone is planned treating unseen floor as "maybe drivable" (walls, rocks,
+   pits as they are) and only its part on seen floor is driven - so the rover never heads into a
+   dead end it already knows about. In RViz the unseen floor shows as obstacle colour in the
+   global costmap; it clears as the camera sees it. `known_only:=false` = old way (plans over
+   unseen floor).
+   **One click is enough**: an RViz Nav2 Goal on unseen floor is followed all the way - at the end
+   of the blue line the rover waits 1 s, the line grows, it drives on (`navigate_rover.xml`).
+   **Distance: the camera is the reference.** The encoder distance is compared with the ZED
+   camera's while driving straight and corrected live (`wheel_scale`, HARDWARE_GUIDE.md STEP 8),
+   so RViz and the real rover agree over the whole 9 m arena.
+4. **Ctrl+C** in that terminal: drive cancelled, rover stops, summary printed, everything closes.
+Options: `actuator:=true` (dig / dump during the 30 s waits), `run_time:=600` (stop after 10 min),
+`speed:=0.4`. The wait time: `ros2 run rover_navigation mission --ros-args -p zone_wait:=20.0`.
+Tested 23-Dec in simulation (rocks + brick world, 15 min): 3 full cycles with the 30 s waits
+(201 / 230 / 272 s), each zone trip ONE Nav2 goal through floor not seen at the start, 0 failed
+goals; 513 planned paths, none touching unseen floor (108 ended at the edge of the seen floor and
+grew). Ctrl+C stops it cleanly. Not yet run on the real rover.
+Safety nets: zone goals are kept >= 0.9 m from the arena walls (construction centre y 0.75 ->
+0.90, still in the zone); if the rover cannot move (wedged next to a wall / rock, cannot turn) it
+reverses 30 cm slowly the way it came (`back_out:=false` = never); no progress for 45 s -> it
+turns left / right to look for more floor.
 `real_nav.launch.py` starts everything on the rover's laptop: Arduino link (`rover_base`), ZED 2
 (its own camera + IMU tracking), RTAB-Map VSLAM, obstacle detection (STVL), Nav2 with the walls
 map, arena markers and RViz. Checked 17-Dec with the real ZED: rover centre starts at (0, 0).
@@ -214,15 +255,34 @@ Upload `firmware/rover_base/rover_base.ino` (direction settings already the work
 `INVERT_LEFT_MOTOR=false, INVERT_RIGHT_MOTOR=false, INVERT_LEFT_ENCODER=false, INVERT_RIGHT_ENCODER=true`).
 Then **close the Serial Monitor** (only one program can use the USB port).
 
-### Step 2 - Mount and measure the ZED
-Fix the ZED firmly, facing forward, level. Measure from the ground point under the centre of
-the 4 wheels to the camera's bottom screw hole:
-`cam_x` = forward (m), `cam_y` = left (m, usually 0), `cam_z` = height (m), `cam_pitch` = 0 if level.
+### Step 2 - Mount the ZED (tilt + height are measured AUTOMATICALLY)
+Fix the ZED firmly, facing forward. Measure with a tape from the ground point under the centre
+of the 4 wheels to the camera's bottom screw hole: `cam_x` = forward (m), `cam_y` = left (m,
+usually 0). The **tilt and height are measured by the camera itself at every start** of
+real_nav (it looks at the floor in front: keep ~2 m in front of the camera clear), log line
+`CAMERA MOUNT READY: tilt down .. deg, height .. m`. Saved to `~/rover_maps/camera_mount.yaml`.
+If a later start measures something very different (> 8 deg / 10 cm, e.g. a box in front of the
+camera), it keeps the saved values and warns. If the camera does NOT see open floor (chairs, a
+desk, a wall in front - like the 23-Dec 13:30 lab test) the measurement is refused ("NOT the floor
+/ not enough floor in view") and the saved values are used - or, before the first good
+measurement, the defaults measured from the real 23-Dec recording: **19.3 deg down, 0.615 m**.
+Camera re-mounted on purpose? Re-measure by hand:
+```bash
+ros2 launch rover_navigation real_nav.launch.py          # terminal 1, wait ~25 s
+ros2 run rover_navigation camera_calibrate               # terminal 2 -> answer y to save
+```
+(`auto_calibrate:=false` skips the measuring; `cam_pitch:=0.30 cam_z:=0.61` forces values.)
+**Why (23-Dec):** the stored real maps had almost the whole floor BLACK (= obstacle). Their floor
+rose going forward: the ZED points ~19 deg DOWN (measured from the raw depth images: lab floor
+19.0-19.8 deg, 0.61 m; sandy ground ~20 deg) while the software thought it was level, so the far
+floor looked like a wall. That caused the "calibration issue" (blocked / curved paths, fake
+obstacles). The floor-plane measurement (camera_mount at every start, or camera_calibrate by hand)
+fixes it. **Maps recorded before 23-Dec are wrong** (old tilt): don't use them with stored_map.
 
 ### Step 3 - Start everything (terminal 1), wheels in the air
 ```bash
 source ~/rover_ws/rover_env.sh
-ros2 launch rover_navigation real_nav.launch.py cam_x:=0.175 cam_z:=0.56     # your numbers
+ros2 launch rover_navigation real_nav.launch.py      # add cam_x:=0.20 if your camera is not 0.175 m forward
 ```
 Wait ~25 s. You must see: `Connected to Arduino on /dev/ttyACM0`, `Camera successfully opened`,
 `Managed nodes are active`. RViz: rover in the Starting zone, camera picture, voxel blocks on
@@ -241,7 +301,7 @@ it should drive ~1 m and stop. Then try a turn: `go_to_zone 2.0 5.0` (diagonal l
 
 **Goal by mouse (no coordinates):** in RViz click **2D Goal Pose** (top toolbar), then click on the
 map where the rover should go, hold the button and drag to set the direction it should face, release.
-The rover plans a path (green line) and drives there. Click again any time for a new goal.
+The rover plans a path (blue line) and drives there. Click again any time for a new goal.
 To stop: click **Cancel** in the Nav2 panel, or `Ctrl+C` the launch. (Works in sim and on the real rover.)
 
 **Real-rover driving settings** (only for `real_nav.launch.py`; the simulation keeps its own):
@@ -274,9 +334,9 @@ without Ctrl+C loses at most the last 30 s. In RViz: "Camera 3-D map (kept, colo
 
 Drive with the **Nav tool**: RViz **Nav2 Goal** (or 2D Goal Pose) -> click + drag -> the rover
 drives there autonomously, avoiding obstacles. Planning uses the arena walls + the live camera
-obstacles (fading voxels). `live_map:=true` makes Nav2 also plan on the map being built
-(remembers obstacles; but any position drift then becomes permanent wrong walls - leave it off
-unless needed).
+obstacles (fading voxels) + the map being built (live map, default since 23-Dec: obstacles seen
+earlier are remembered, and paths stay on floor the camera has seen - see the top of section 9).
+`live_map:=false` = walls + fading voxels only (old way).
 
 **Navigate on a stored run later** (rover in the SAME start spot and direction as that run):
 ```bash
@@ -289,8 +349,53 @@ RTAB-Map then only LOCALIZES (the stored map is not changed); Nav2 plans on ONE 
 22-Dec simulation test: goals reached while storing live; stored run re-used, goals reached,
 stored map unchanged.
 
+**STRAIGHT-LINE PATHS, ONLY ON A STORED (KNOWN) MAP** (23-Dec, optional - the one-command
+mission above maps and plans in the same run instead)
+```bash
+ros2 launch rover_navigation real_nav.launch.py stored_map:=last    # re-use the last run's map
+```
+Then RViz **Nav2 Goal** / **2D Goal Pose** (click + drag), `move`, `go_to_zone` or `mission`:
+* **Straight lines.** The path (blue line) is ONE straight line from the rover to the goal
+  (planner `rover_planner/StraightLinePlanner`, used in every mode). The rover spins on the spot to
+  face the goal, then drives straight.
+* **Obstacle in the way -> straight segments round it**, sharp corners, no curves; the rover drives
+  a segment, spins at the corner, drives the next. Replanned every second, so a rock that appears
+  later is avoided too. Straight segments keep ~0.75 m from obstacles where there is room
+  (`line_cost` in nav2_params.yaml), never closer than the rover's own radius.
+* **Only on known floor.** The path may only use floor the camera map has SEEN; floor it never saw
+  counts as an obstacle (`known_only:=false` turns this off). With the LIVE map (normal mode, the
+  one-command mission) a goal on unseen floor gives a path to the edge of the seen floor that grows
+  while driving (top of section 9). With `stored_map:=...` the map does not grow, so a goal on
+  unmapped floor is refused: "goal is on an obstacle / too close to one / on floor the map does not
+  know"; no route over known floor -> "no way to the goal".
+* **Obstacles = rocks, bricks, pit holes**, seen live by the depth camera:
+  rocks (obstacles_detection, things sticking up), **bricks lying flat and small rocks** (5-40 cm
+  above the floor) and **pit holes / drop-offs** (floor missing, the camera sees below the floor) from
+  `pit_detector` -> `/camera/hazards`. Pits and bricks are seen up to ~2.5-3 m ahead. TUNE in
+  `vslam.launch.py`: `pit_depth` (0.08 m), `bump_height` (0.05 m, 0 = off). These need a calibrated
+  camera.
+* Tested 23-Dec in simulation: plans of 1-2 straight segments to the zones; a goal on unmapped floor
+  refused; a detour round unmapped floor + a rock on 2 straight segments (0 of 23 plans touched
+  unmapped floor); flat brick 6.5 cm seen and avoided, 0 false obstacles; pits tested on simulated
+  depth data (1.0 x 0.8 m pit found from 2.9 m, shallow 12 cm and small 0.4 m pits too, no false
+  pits with the rover rocking +-3 deg). The REAL rover has not run this yet.
+
 **Mission without the actuator** (default now): `ros2 run rover_navigation mission` only drives the
 cycles; dig/dump with `--ros-args -p actuator:=true`.
+
+**MOVE BY DISTANCE: type an axis + metres, press Enter** (distance measured by the camera)
+```bash
+ros2 run rover_navigation move        # with real_nav.launch.py (or sim_nav) running
+move> x 2          # 2 m along X  (X = the direction the rover faced at the start)
+move> y -1.5       # 1.5 m along Y (Y = left of the start direction; minus = right)
+move> x 2 y 1      # diagonal          move> f 1    # 1 m forward (current heading)
+move> t 90         # turn 90 deg left  move> home   # back to the start point
+move> where        # position          move> q      # quit      Ctrl+C = stop now
+```
+Nav2 drives (straight lines, avoids obstacles, knows the walls), then a slow straight "fine
+approach" so it stops within a few cm. Targets outside the arena or closer than 0.65 m to a wall are
+refused (the rover must be able to spin there); with `stored_map:=` also targets on unmapped floor. 22-Dec simulation (vs Gazebo truth): camera distance within 1-3 cm,
+stop 1-7 cm from the target, turns within 2 deg.
 
 **Speed control**
 ```bash
@@ -317,11 +422,16 @@ zone (25 s = dig) and RETRACTS it fully at the construction zone (25 s = dump), 
 Arduino's position feedback. Ctrl+C stops the wheels AND the actuator.
 
 ### Step 6 - In the arena
-1. Rover in the **Starting zone centre, facing the Excavation zone**. Restart Step 3 (new start).
-2. `ros2 run rover_navigation go_to_zone excavation`, then `... construction`.
-3. Full run: `ros2 run rover_navigation mission` -> cycles until you press **Ctrl+C**.
+1. Rover in the **Starting zone centre, facing the Excavation zone**, floor in front clear.
+2. `ros2 launch rover_navigation real_nav.launch.py mission:=true` -> everything (see the top of
+   section 9), cycles until you press **Ctrl+C**.
+   (By hand instead: launch without mission:=true, then `ros2 run rover_navigation go_to_zone
+   excavation` / `... construction`, or `ros2 run rover_navigation mission`.)
 
 ### Not done yet
-* Linear actuator: mission publishes `/actuator/command` (extend / retract / stop), but the
-  Arduino side is not written - dig/dump are pauses (`dig_time`, `dump_time`).
-* Speeds: 0.25 m/s, 0.5 rad/s (`nav2_params.yaml`) - tune after the first real drives.
+* Encoder counts for ONE wheel turn: measure on the real rover (HARDWARE_GUIDE.md STEP 8-0) and
+  put it in rover_base.yaml `counts_per_wheel_rev`. wheel_scale (camera vs encoders) is tested
+  only with made-up test data (15 % over-count -> corrected to 0.870), not yet on the real rover.
+* Linear actuator: code + wiring done (HARDWARE_GUIDE.md 1g), not moving on the real rover yet.
+* Real rover: camera_calibrate, straight-line known-floor paths, pit / brick detection and `move`
+  are tested in simulation only.

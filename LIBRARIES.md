@@ -86,7 +86,8 @@ own git repository): `install.sh` downloads the exact versions above.
 | `rover_gazebo` | arena world, textures, simulation launch |
 | `rover_hardware` | `rover_base` (Arduino bridge, actuator), robot / twin launch |
 | `rover_encoders` | encoder display in RViz |
-| `rover_navigation` | real_nav / sim_nav launches, VSLAM, Nav2 config, mission, go_to_zone, set_speed, save_map, live_map_saver, map_combiner |
+| `rover_navigation` | real_nav / sim_nav launches, VSLAM, Nav2 config, mission, go_to_zone, move, set_speed, save_map, live_map_saver, map_combiner (known-floor planning map + /seen_map), wheel_scale (encoder distance corrected by the ZED camera), camera_calibrate + camera_mount (ZED tilt + height, measured at every start), pit_detector (pits + flat bricks) |
+| `rover_planner` | Nav2 planner plugin `StraightLinePlanner` (C++): straight line to the goal, straight segments around obstacles, only on seen floor (partial path to the edge of the seen floor) |
 | `firmware/` | Arduino code + `wheel_test.py` (motor direction test without ROS) |
 
 Check that everything is there after installing:

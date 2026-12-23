@@ -7,6 +7,9 @@
 # shell only and keeps all ROS traffic on this machine.
 unset FASTRTPS_DEFAULT_PROFILES_FILE ROS_STATIC_PEERS FASTDDS_BUILTIN_TRANSPORTS
 export ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST
+# Gazebo's own messaging (gz-transport) on this computer only: when the Wi-Fi / network changed
+# during a simulation it lost contact ("Network is unreachable") and the simulation froze.
+export GZ_IP=127.0.0.1
 source /opt/ros/jazzy/setup.bash
 # ZED 2 camera driver (separate workspace ~/zed_ws, only if it has been built)
 [ -f "$HOME/zed_ws/install/setup.bash" ] && source "$HOME/zed_ws/install/setup.bash"

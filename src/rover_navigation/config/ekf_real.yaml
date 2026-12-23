@@ -1,5 +1,7 @@
 # REAL ROVER: fuse WHEEL ENCODERS + ZED CAMERA into one odometry (robot_localization EKF)
-#   wheels  (/wheel/odom)            forward speed  (good: wheels don't slide forwards)
+#   wheels  (/wheel/odom)            forward speed  (fair: slip on sand; the CAMERA is the main
+#                                    distance source - wheel_scale keeps the encoder distance
+#                                    matched to the camera's, see rover_base distance_scale)
 #                                    sideways speed = 0 (a wheeled rover can't move sideways)
 #                                    turning speed  (poor: skid steering slips -> low weight)
 #   ZED IMU (/zed/zed_node/imu/data) turning speed  (gyroscope: very good)
