@@ -19,7 +19,9 @@ OPTIONS
                          (zone_wait:=20 = other wait, actuator:=true = dig/dump during the wait,
                          run_time:=600 = stop after 10 min, back_out:=false = never reverse)
   auto_calibrate:=false  do not measure the camera tilt at the start (use the saved values)
-  speed:=0.4             driving speed m/s (default 0.25, max 0.74 = motors flat out)
+  speed window           opens by itself: 2 sliders = driving / turning speed, changed LIVE
+                         (also during the mission; speed_window:=false = don't open it)
+  speed:=0.4             driving speed m/s at the start (default 0.25, max 0.74 = flat out)
   turn_speed:=1.5        spin-turn speed rad/s (default 2.8 = motors flat out)
                          change WHILE driving:  ros2 run rover_navigation set_speed 0.4 [1.5]
   wheel_scale:=false     do not correct the encoder distance with the camera (default: the
@@ -328,6 +330,9 @@ def setup(context):
         Node(package='rviz2', executable='rviz2', output='log',
              arguments=['-d', os.path.join(nav, 'rviz', 'nav_real.rviz')],
              condition=IfCondition(LaunchConfiguration('rviz'))),
+        # small window with 2 sliders: driving / turning speed, changed live (also in the mission)
+        Node(package='rover_navigation', executable='speed_window', output='log',
+             condition=IfCondition(LaunchConfiguration('speed_window'))),
     ] + (
         [stored_map.combiner_node('/stored_map' if stored else '/vslam_map', False,
                                   known_only=known_only,
@@ -390,6 +395,8 @@ def generate_launch_description():
         DeclareLaunchArgument('database', default_value='auto',
                               description='camera map file. auto = ~/rover_maps/runs/run_<date>.db '
                                           '(a saved one: ~/rover_maps/<name>/<name>.db)'),
+        DeclareLaunchArgument('speed_window', default_value='true',
+                              description='open the speed window (2 sliders, live)'),
         DeclareLaunchArgument('speed', default_value='',
                               description='driving speed m/s (empty = 0.25 from the config, max 0.74)'),
         DeclareLaunchArgument('turn_speed', default_value='',

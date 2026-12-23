@@ -421,6 +421,28 @@ HARDWARE_GUIDE.md STEP 3.
 zone (25 s = dig) and RETRACTS it fully at the construction zone (25 s = dump), waiting for the
 Arduino's position feedback. Ctrl+C stops the wheels AND the actuator.
 
+### BACKUP - drive by hand, looking through the camera (separate command)
+Nothing of real_nav runs here - only the Arduino link, the ZED (picture only, light for the
+laptop) and one window with the camera picture:
+```bash
+source ~/rover_ws/rover_env.sh
+ros2 launch rover_navigation manual_drive.launch.py
+```
+Click into the window, then **HOLD** a key - the rover stops when you let go:
+`Up / W` forward, `Down / S` backward, `Left / A` spin left, `Right / D` spin right, two keys
+together = curve, `Space` = stop, `+ / -` = faster / slower (or the two sliders under the
+picture). It also stops when you click outside the window; closing the window ends it all.
+The camera only looks forward - reverse slowly. Options: `speed:=0.4 turn_speed:=1.5`,
+`port:=/dev/ttyACM1`, `camera:=false` (keyboard only). Do NOT run it together with real_nav (both
+use the Arduino + camera). With real_nav running WITHOUT mission:=true you can open just the
+window: `ros2 run rover_navigation drive_camera` (drive by hand, the map is still stored).
+
+### Speed while it runs
+real_nav opens a small **speed window**: 2 sliders (driving m/s, spin-turn rad/s), applied when
+you let go of the slider - also during the mission. Same as typing
+`ros2 run rover_navigation set_speed 0.4 1.5`. `speed_window:=false` = don't open it;
+`speed:=0.4 turn_speed:=1.5` = start values.
+
 ### Step 6 - In the arena
 1. Rover in the **Starting zone centre, facing the Excavation zone**, floor in front clear.
 2. `ros2 launch rover_navigation real_nav.launch.py mission:=true` -> everything (see the top of

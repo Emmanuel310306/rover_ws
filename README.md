@@ -20,6 +20,8 @@ source ~/rover_ws/rover_env.sh
 ros2 launch rover_navigation real_nav.launch.py mission:=true      # ONE COMMAND: calibrate camera, map live, loop
 #   start -> excavation (30 s) -> construction (30 s) -> excavation -> ... (straight lines, avoids rocks/bricks/pits), Ctrl+C stops
 #   paths ONLY on floor the camera has seen: the blue line ends at the edge of the seen floor and grows while driving
+#   + a SPEED WINDOW (2 sliders: driving / turning speed, changed live, also during the mission)
+ros2 launch rover_navigation manual_drive.launch.py               # BACKUP: camera picture + keyboard driving (hold arrows/WASD), nothing else
 ros2 launch rover_navigation real_nav.launch.py                    # rover only; map is stored live in ~/rover_maps/runs/
 #   RViz "Nav2 Goal": click + drag -> the rover drives there autonomously
 ros2 launch rover_navigation real_nav.launch.py stored_map:=last   # STRAIGHT-LINE paths, only on the stored (known) map
@@ -52,7 +54,7 @@ and **[HARDWARE_GUIDE.md](HARDWARE_GUIDE.md)** (Arduino Mega, BTS7960 drivers, e
 | `rover_gazebo` | Arena world from `world.STL` (+ test world with extra rocks), textures, `sim.launch.py`, arena markers |
 | `rover_encoders` | `encoder_sim`, `encoder_monitor` (counts → rpm / distance / RViz text), `encoder_check` |
 | `rover_hardware` | `rover_base` (laptop ↔ Arduino Mega serial bridge, odometry), digital twin (`twin.launch.py`), `odom_check` |
-| `rover_navigation` | VSLAM (`vslam.launch.py`), Nav2 (`navigation.launch.py`, `nav2_params.yaml`), `sim_nav.launch.py`, `real_nav.launch.py`, `mission`, `go_to_zone`, `move`, `camera_calibrate`, `camera_mount` (auto tilt/height at start), `pit_detector` (pits + flat bricks), `map_combiner` (known-floor planning map), `wheel_scale` (encoder distance corrected by the camera), `vo_watchdog`, `make_arena_map`, arena maps, ZED 2 handheld tests |
+| `rover_navigation` | VSLAM (`vslam.launch.py`), Nav2 (`navigation.launch.py`, `nav2_params.yaml`), `sim_nav.launch.py`, `real_nav.launch.py`, `mission`, `go_to_zone`, `move`, `drive_camera` + `manual_drive.launch.py` (camera + keyboard backup), `speed_window`, `camera_calibrate`, `camera_mount` (auto tilt/height at start), `pit_detector` (pits + flat bricks), `map_combiner` (known-floor planning map), `wheel_scale` (encoder distance corrected by the camera), `vo_watchdog`, `make_arena_map`, arena maps, ZED 2 handheld tests |
 | `rover_planner` | Nav2 planner plugin `StraightLinePlanner`: one straight line to the goal, straight segments around obstacles, only on seen floor (path to the edge of the seen floor while the goal is not seen yet) (C++) |
 | `firmware/` | Arduino Mega sketches: `rover_base.ino` (ROS bridge, wheel PID) and test sketches |
 

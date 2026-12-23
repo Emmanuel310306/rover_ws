@@ -43,6 +43,8 @@ same ROS 2 Jazzy / Ubuntu 24.04 repositories work too.
 | python3-serial | 3.5 | USB link to the Arduino (`rover_base`, `firmware/wheel_test.py`) |
 | python3-yaml | 6.0.1 | launch files, configs |
 | python3-numpy | 1.26.4 | `live_map_saver`, `map_combiner` |
+| python3-tk | 3.12.3 (Tk 8.6) | `drive_camera`, `speed_window` windows |
+| python3-opencv | 4.6.0 | `drive_camera` picture, `pit_detector` / calibration tools |
 | python3-pil | 10.2.0 | map image tools |
 | zstd | 1.5.5 | unpacks the ZED SDK installer |
 | libfuse2t64 | 2.9.9 | runs the Arduino IDE AppImage |
@@ -86,7 +88,7 @@ own git repository): `install.sh` downloads the exact versions above.
 | `rover_gazebo` | arena world, textures, simulation launch |
 | `rover_hardware` | `rover_base` (Arduino bridge, actuator), robot / twin launch |
 | `rover_encoders` | encoder display in RViz |
-| `rover_navigation` | real_nav / sim_nav launches, VSLAM, Nav2 config, mission, go_to_zone, move, set_speed, save_map, live_map_saver, map_combiner (known-floor planning map + /seen_map), wheel_scale (encoder distance corrected by the ZED camera), camera_calibrate + camera_mount (ZED tilt + height, measured at every start), pit_detector (pits + flat bricks) |
+| `rover_navigation` | real_nav / sim_nav launches, VSLAM, Nav2 config, mission, go_to_zone, move, set_speed, save_map, live_map_saver, map_combiner (known-floor planning map + /seen_map), wheel_scale (encoder distance corrected by the ZED camera), drive_camera + manual_drive.launch.py (camera picture + keyboard backup driving), speed_window (live speed sliders), camera_calibrate + camera_mount (ZED tilt + height, measured at every start), pit_detector (pits + flat bricks) |
 | `rover_planner` | Nav2 planner plugin `StraightLinePlanner` (C++): straight line to the goal, straight segments around obstacles, only on seen floor (partial path to the edge of the seen floor) |
 | `firmware/` | Arduino code + `wheel_test.py` (motor direction test without ROS) |
 

@@ -11,4 +11,6 @@ python3-serial          # Arduino USB (rover_base, firmware/wheel_test.py)
 python3-yaml            # launch files, configs
 python3-numpy           # live_map_saver, map_combiner
 python3-pil             # map image tools
+python3-tk              # drive_camera + speed_window windows
+python3-opencv          # drive_camera picture, calibration tools
 libfuse2t64             # runs the Arduino IDE AppImage

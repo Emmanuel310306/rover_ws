@@ -80,7 +80,9 @@ def stored_or_normal(context):
                                        'run_time': float(lc('run_time') or 0.0),
                                        'zone_wait': float(lc('zone_wait') or 30.0)}])])] \
         if lc('mission') == 'true' else []
-    return [TimerAction(period=8.0, actions=[inc('vslam.launch.py', vslam)]),
+    speed_win = [Node(package='rover_navigation', executable='speed_window', output='log',
+                      parameters=[{'use_sim_time': True}])] if lc('speed_window') == 'true' else []
+    return speed_win + [TimerAction(period=8.0, actions=[inc('vslam.launch.py', vslam)]),
             TimerAction(period=12.0, actions=[inc('navigation.launch.py', navargs)] + extra)] + mission
 
 
@@ -101,6 +103,8 @@ def generate_launch_description():
                               description='true = start the zone loop automatically'),
         DeclareLaunchArgument('run_time', default_value='0', description='mission: s, 0 = no limit'),
         DeclareLaunchArgument('zone_wait', default_value='30', description='mission: s at each zone'),
+        DeclareLaunchArgument('speed_window', default_value='true',
+                              description='open the speed window (2 sliders, live)'),
         DeclareLaunchArgument('live_map', default_value='auto',
                               description='Nav2 plans on the camera map being built (auto = '
                                           'true; false = walls map + voxels only, old way)'),
