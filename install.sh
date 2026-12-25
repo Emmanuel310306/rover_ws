@@ -22,7 +22,7 @@
 #    6. CUDA 12 toolkit (12.9)                             [ZED]
 #    7. ZED SDK 5.6 (CUDA 12)                              [ZED]
 #    8. ZED ROS 2 wrapper v5.6.1, built in ~/zed_ws        [ZED]
-#    9. this workspace (~/rover_ws), built
+#    9. this workspace (~/rover_ws), built  + this rover's calibration files (calibration/)
 #   10. Arduino IDE 2.3.9 (AppImage in ~/Applications)
 # =====================================================================================
 set -eo pipefail
@@ -145,6 +145,17 @@ if [ $ZED = 1 ]; then
     "$DL/ZED_SDK.zstd.run" -- silent skip_python skip_drivers
     ok "ZED SDK"
   fi
+  # this rover's ZED 2 factory calibration (otherwise downloaded at the first start - needs internet)
+  for f in "$WS"/calibration/zed/*.conf; do
+    [ -f "$f" ] || continue
+    if [ -f "/usr/local/zed/settings/$(basename "$f")" ]; then
+      ok "ZED calibration $(basename "$f") already there"
+    else
+      sudo mkdir -p /usr/local/zed/settings
+      sudo cp "$f" /usr/local/zed/settings/ && sudo chmod a+r "/usr/local/zed/settings/$(basename "$f")"
+      ok "ZED calibration $(basename "$f") -> /usr/local/zed/settings/"
+    fi
+  done
 
   # ---- 8. ZED ROS 2 wrapper -----------------------------------------------------------
   step "8/10  ZED ROS 2 wrapper $ZED_WRAPPER_TAG  (~/zed_ws, takes ~10-20 min)"
@@ -171,6 +182,14 @@ rosdep install --from-paths src --ignore-src -r -y \
 [ -f "$ZED_WS/install/setup.bash" ] && source "$ZED_WS/install/setup.bash"
 colcon build --symlink-install
 ok "rover_ws built"
+# this rover's measured camera mount (real_nav improves it at every start)
+mkdir -p "$HOME/rover_maps"
+if [ -f "$HOME/rover_maps/camera_mount.yaml" ]; then
+  ok "camera mount calibration already in ~/rover_maps"
+else
+  cp "$WS/calibration/camera_mount.yaml" "$HOME/rover_maps/camera_mount.yaml"
+  ok "camera mount calibration -> ~/rover_maps/camera_mount.yaml"
+fi
 
 # ---- 10. Arduino IDE -------------------------------------------------------------------
 if [ $ARDUINO = 1 ]; then
@@ -197,12 +216,15 @@ cat <<EOF
   Test the camera (ZED 2 in a USB 3 port, NOT a hub):
       ros2 launch rover_navigation zed_handheld.launch.py
   Real rover (Arduino + ZED):
-      ros2 launch rover_navigation real_nav.launch.py
+      ros2 launch rover_navigation real_nav.launch.py mission:=true     # navigation + your RViz points
+      ros2 launch rover_navigation manual_drive.launch.py               # drive + actuator by hand
+      ros2 run rover_navigation actuator extend                         # actuator by itself (retract)
+  ALL commands: COMMANDS.md
 
   Arduino: open $( [ $ARDUINO = 1 ] && echo "~/Applications/arduino-ide_${ARDUINO_VER}_Linux_64bit.AppImage" || echo "the Arduino IDE"),
   board "Arduino Mega or Mega 2560", upload firmware/rover_base/rover_base.ino
 
   If you were just added to group 'dialout': log out and in (or reboot) once.
-  Guides: INSTALL.md, README.md, VSLAM_GUIDE.md, HARDWARE_GUIDE.md
+  Guides: COMMANDS.md, INSTALL.md, README.md, VSLAM_GUIDE.md, HARDWARE_GUIDE.md
 ==================================================================
 EOF

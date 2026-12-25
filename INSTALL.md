@@ -69,7 +69,15 @@ No extra Arduino libraries are needed.
 
 Options: `./install.sh --no-zed` (simulation only), `./install.sh --no-arduino`.
 
+## All run commands: [COMMANDS.md](COMMANDS.md)
+
+## Copied by git + put in place by install.sh
+* This rover's calibration (`calibration/`): camera mount -> `~/rover_maps/camera_mount.yaml`,
+  ZED 2 factory calibration -> `/usr/local/zed/settings/` (so the camera also works offline).
+
 ## Not copied by git
-* **Saved camera maps** (`~/rover_maps/`, large `.db` files). Copy that folder with a USB stick
-  if you need them on the new laptop.
-* Arduino board settings are not needed: the firmware is in `firmware/`.
+* **Saved camera maps** (`~/rover_maps/`, ~12 GB of `.db` files). Only needed for
+  `stored_map:=...`. Copy that folder with a USB stick - commands in [COMMANDS.md](COMMANDS.md)
+  section 6.
+* Arduino board settings are not needed: the firmware is in `firmware/`. Upload `rover_base.ino`
+  from the new laptop once (or keep the Arduino as it is - the program stays on it).

@@ -91,7 +91,7 @@ independent, linear (from the 15D manual's "Motor Driver Modes" table). Set them
 | SmartElex 15D | goes to |
 |---|---|
 | **PWM1** (5-pin header: GND, PWM2, DIR2, PWM1, DIR1) | Mega pin **44** (speed, PWM) |
-| **DIR1** | Mega pin **24** (direction) |
+| **DIR1** | Mega pin **42** (direction: LOW = extend) |
 | **GND** (same 5-pin header) | Mega **GND** |
 | **PWM2, DIR2** (channel 2, not used) | nothing |
 | **VIN** (power terminal) | battery **+** (through its own **10 A fuse** and the ON/OFF switch) |
@@ -102,14 +102,26 @@ independent, linear (from the 15D manual's "Motor Driver Modes" table). Set them
 - The 15D takes **7–28 V**: the 12 V rover battery is fine. It has no 5 V pin for the Arduino - don't
   power anything from it.
 - **GND of the 15D must be joined to the Arduino GND** (like the BTS7960s).
-- Full stroke: **25 s out, 25 s in**. There is no position sensor: the Arduino ESTIMATES the position
-  from time (0 % = fully in, 100 % = fully out) and pushes 2 s more at the ends - the actuator's own
-  end/limit switches stop the motor there. Times are `ACT_EXTEND_MS` / `ACT_RETRACT_MS` in
-  `rover_base.ino`.
+- Full stroke: **50 s out, 50 s in** (measured 24-Dec with `firmware/actuator_test/actuator_test.ino`:
+  Serial Monitor 9600, `1` = extend, `0` = back). There is no position sensor: the Arduino ESTIMATES
+  the position from time (0 % = fully in, 100 % = fully out). A full extend / retract ALWAYS runs the
+  whole 50 s + 2 s (like actuator_test.ino), so it reaches the end even if the estimate is wrong -
+  the actuator's own end/limit switches stop the motor there. Times are `ACT_EXTEND_MS` /
+  `ACT_RETRACT_MS`, power `ACT_POWER` (230) in `rover_base.ino`.
+- The wheels' 0.5 s safety stop (laptop stopped talking) does NOT cut a running actuator move; it
+  ends by itself after its travel time. `S` / `A S` stop it at once.
 - Test (Serial Monitor, 115200, "Newline", battery ON): `A E` → it must EXTEND, the `A <pos> 1` lines
   count up to 100. `A R` → retracts. `A S` → stop. Extends when you typed `A R`? Swap M1A/M1B (or set
   `INVERT_ACTUATOR = true`). The 15D test buttons (M1A/M1B) move it by hand too.
-- From ROS: `ros2 topic pub --once /actuator/command std_msgs/msg/String "{data: extend}"`
+- **Separate command** (rover_base.ino on the Arduino):
+  `ros2 run rover_navigation actuator extend` (or `retract`, `stop`, `home`, `50%`; nothing = where
+  is it). Shows the position every 2 s until it stops; Ctrl+C = stop. With real_nav / manual_drive
+  running it goes through ROS; with nothing running it opens the USB port itself (`--port
+  /dev/ttyACM1` for another port; close the Serial Monitor first).
+- **In the manual-drive window** (`ros2 launch rover_navigation manual_drive.launch.py`): `E` =
+  extend, `R` = retract, `X` = stop actuator (or the buttons), `Space` = stop wheels + actuator; the
+  position is shown on the camera picture.
+- From ROS by hand: `ros2 topic pub --once /actuator/command std_msgs/msg/String "{data: extend}"`
   (`retract`, `home`, `stop`, or a % like `"50"`); position on `/actuator/position` (0.0-1.0).
 
 ---------------------------------------------------------------------------------------------------

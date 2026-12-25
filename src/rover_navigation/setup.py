@@ -25,6 +25,7 @@ setup(
         'vo_watchdog = rover_navigation.vo_watchdog:main',
         'make_arena_map = rover_navigation.make_arena_map:main',
         'mission = rover_navigation.mission:main',
+        'actuator = rover_navigation.actuator_cli:main',
         'save_map = rover_navigation.save_map:main',
         'set_speed = rover_navigation.set_speed:main',
         'live_map_saver = rover_navigation.live_map_saver:main',

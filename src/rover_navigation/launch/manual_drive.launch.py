@@ -1,16 +1,24 @@
 """
-BACKUP: drive the REAL rover BY HAND, looking through the ZED camera. One command:
+BACKUP: drive the REAL rover BY HAND, looking through the ZED camera, and move the LINEAR
+ACTUATOR by hand. One command:
 
     source ~/rover_ws/rover_env.sh
     ros2 launch rover_navigation manual_drive.launch.py
 
-Starts ONLY: the Arduino link (rover_base), the ZED camera (picture only: no depth, no tracking ->
-light for the laptop) and a window with the CAMERA PICTURE + keyboard driving (drive_camera).
+Starts ONLY: the Arduino link (rover_base: wheels + actuator), the ZED camera (picture only: no
+depth, no tracking -> light for the laptop) and a window with the CAMERA PICTURE + keyboard
+driving + actuator buttons (drive_camera).
 No mapping, no Nav2, no mission - nothing of real_nav.launch.py runs or changes.
 
 In the window (click into it first), HOLD a key - the rover stops when you let go:
     Up / W  forward      Down / S  backward      Left / A  spin left      Right / D  spin right
-    Space   stop         + / -     faster / slower (or the sliders under the picture)
+    + / -   faster / slower (or the sliders under the picture)
+Linear actuator - PRESS once, it then moves by itself (the whole 50 s + 2 s):
+    E  extend (out)      R  retract (in)      X  stop the actuator   (or the buttons)
+    Space / red STOP ALL button = stop wheels AND actuator
+The actuator position (0 % = in, 100 % = out, estimated by time) is shown on the picture.
+(The Arduino restarts when this starts, so it shows 0 % at first - a full E / R still runs to
+the end.)
 
 OPTIONS
   speed:=0.4        start speed m/s (default 0.3, max 0.74)    turn_speed:=1.5   rad/s (max 2.8)
@@ -20,8 +28,9 @@ OPTIONS
 Do NOT run it at the same time as real_nav.launch.py (both want the Arduino and the camera).
 While real_nav runs WITHOUT mission:=true you can instead open only the window:
     ros2 run rover_navigation drive_camera
-STOP: close the window or Ctrl+C here (the Arduino also stops the motors 0.5 s after the last
-command).
+(the window's actuator keys then also work - but NOT while mission:=true runs.)
+STOP: close the window or Ctrl+C here (wheels stop, a moving actuator is stopped; the Arduino also
+stops the wheels 0.5 s after the last command).
 """
 import os
 
@@ -64,7 +73,8 @@ def setup(context):
                               'publish_map_tf': 'false', 'publish_imu_tf': 'false',
                               'ros_params_override_path': override}.items())]))
     print('[manual_drive] BACKUP manual driving: click the camera window, HOLD arrows / W A S D '
-          '(Space = stop, + / - = speed). real_nav is NOT running.')
+          '(+ / - = speed). Actuator: E = extend, R = retract, X = stop. Space = STOP ALL. '
+          'real_nav is NOT running.')
     return actions
 
 

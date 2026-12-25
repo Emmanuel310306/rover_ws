@@ -1,0 +1,258 @@
+# ALL RUN COMMANDS - excavation rover (copy-paste)
+
+New laptop? First do [INSTALL.md](INSTALL.md) (one script installs everything).
+Details: [VSLAM_GUIDE.md](VSLAM_GUIDE.md) (navigation, mission, camera) ·
+[HARDWARE_GUIDE.md](HARDWARE_GUIDE.md) (Arduino, wiring, actuator).
+
+---------------------------------------------------------------------------------------------------
+## 0. EVERY new terminal - first this
+```bash
+source ~/rover_ws/rover_env.sh
+```
+Stop anything: **Ctrl+C** in its terminal (wheels and actuator stop).
+
+---------------------------------------------------------------------------------------------------
+## 1. The 4 main commands (each one SEPARATE - run only one of them at a time)
+
+| what | command |
+|---|---|
+| **Navigation**: rover drives YOUR points clicked in RViz, in a loop | `ros2 launch rover_navigation real_nav.launch.py mission:=true` |
+| **Actuator OUT** (extend, by itself, ~52 s) | `ros2 run rover_navigation actuator extend` |
+| **Actuator IN** (retract, by itself, ~52 s) | `ros2 run rover_navigation actuator retract` |
+| **Manual**: drive by hand with the camera picture + actuator by hand | `ros2 launch rover_navigation manual_drive.launch.py` |
+
+### 1a. Navigation - clicking your points in RViz
+```bash
+ros2 launch rover_navigation real_nav.launch.py mission:=true
+```
+Wait for **MISSION READY** in the terminal, then in RViz (left, "Navigation 2" panel):
+1. click **Waypoint / Nav Through Poses Mode**
+2. click **Nav2 Goal** (top bar), then click on the map = point 1 (only the point counts)
+3. **Nav2 Goal** again, click = point 2 ... as many as you want
+4. click **Start Waypoint Following**
+
+The rover drives 1 -> 2 -> ... -> last -> 1 -> ... until **Ctrl+C**. It counts as "arrived" within
+30 cm of a point, facing any way, and drives straight on (no stop).
+* New points while it drives: do steps 1-4 again - the new list replaces the old one.
+* **Cancel** in the RViz panel = rover stops and waits for new points.
+* Points closer than 0.9 m to an arena wall are moved inwards automatically.
+
+Options (add to the command):
+```bash
+ros2 launch rover_navigation real_nav.launch.py mission:=true actuator:=true          # dig / dump with the actuator at the points
+ros2 launch rover_navigation real_nav.launch.py mission:=true waypoints:=zones        # no clicking: excavation <-> construction loop
+ros2 launch rover_navigation real_nav.launch.py mission:=true zone_wait:=10           # stop 10 s at each point
+ros2 launch rover_navigation real_nav.launch.py mission:=true run_time:=600           # stop after 10 minutes
+ros2 launch rover_navigation real_nav.launch.py mission:=true speed:=0.3 turn_speed:=1.5   # slower
+ros2 launch rover_navigation real_nav.launch.py mission:=true port:=/dev/ttyACM1      # Arduino on another USB port
+```
+A **speed window** (2 sliders: driving m/s, turning rad/s) opens with real_nav - changed live,
+also during the mission (`speed_window:=false` = don't open it).
+
+### 1b. Actuator by itself (to check it - nothing else moves)
+```bash
+ros2 run rover_navigation actuator extend      # fully OUT  (always the whole 50 s + 2 s)
+```
+```bash
+ros2 run rover_navigation actuator retract     # fully IN
+```
+```bash
+ros2 run rover_navigation actuator stop
+```
+```bash
+ros2 run rover_navigation actuator home        # fully in, from any position (~52 s)
+```
+```bash
+ros2 run rover_navigation actuator 50%         # to 50 % of the stroke (estimated by time)
+```
+```bash
+ros2 run rover_navigation actuator             # where is it now?
+```
+It prints the position every 2 s until it stops. **Ctrl+C = actuator stops.**
+Works with nothing else running (talks to the Arduino over USB itself - close the Arduino Serial
+Monitor first; other port: `--port /dev/ttyACM1`) and also while real_nav / manual_drive runs.
+
+### 1c. Manual driving + actuator by hand (backup, no Nav2)
+```bash
+ros2 launch rover_navigation manual_drive.launch.py
+```
+Click into the camera window, then:
+
+| key | does |
+|---|---|
+| **HOLD** Up / W | forward (stops when you let go) |
+| **HOLD** Down / S | backward |
+| **HOLD** Left / A, Right / D | spin left / right (two keys together = curve) |
+| + / - | faster / slower (or the two sliders) |
+| **E** (press once) | actuator EXTEND - moves by itself ~52 s |
+| **R** (press once) | actuator RETRACT |
+| **X** | stop the actuator |
+| **Space** / red **STOP ALL** button | stop wheels AND actuator |
+
+The actuator position (0 % = in, 100 % = out) is shown on the picture.
+Options: `speed:=0.4 turn_speed:=1.5`, `port:=/dev/ttyACM1`, `camera:=false` (no ZED, keyboard only).
+Closing the window or Ctrl+C ends it (wheels + actuator stop).
+
+---------------------------------------------------------------------------------------------------
+## 2. More real-rover commands
+
+### real_nav without the mission (you send goals yourself)
+```bash
+ros2 launch rover_navigation real_nav.launch.py                       # RViz "Nav2 Goal": click -> it drives there
+ros2 launch rover_navigation real_nav.launch.py stored_map:=last      # straight lines only on the last stored map
+ros2 launch rover_navigation real_nav.launch.py stored_map:=my_map    # a map you named with save_map
+```
+All real_nav options (`name:=value`):
+
+| option | default | meaning |
+|---|---|---|
+| `mission` | false | true = start the mission (see 1a) |
+| `waypoints` | click | click = your RViz points; zones = excavation <-> construction |
+| `actuator` | false | true = dig at one point / dump at the next |
+| `zone_wait` | 0 | seconds it stops at each point |
+| `run_time` | 0 | mission seconds (0 = until Ctrl+C) |
+| `speed`, `turn_speed` | 0.25, 2.8 | m/s, rad/s at the start |
+| `speed_window` | true | open the speed sliders |
+| `port` | /dev/ttyACM0 | Arduino USB port |
+| `auto_calibrate` | true | measure camera tilt/height from the floor at the start (face open floor) |
+| `stored_map` | (empty) | navigate on a saved map (`last` or a name) |
+| `known_only` | true | paths only on floor the camera has seen |
+| `live_map` | auto | plan on the camera map being built |
+| `new_map` | true | false = continue the map in `database` |
+| `start_x`, `start_y`, `start_yaw` | 1.0, 4.0, 0.0 | start position in the arena (start zone centre, facing +x) |
+| `odom_source` | fused | fused = encoders + ZED; wheel_imu = encoders + ZED gyro only |
+| `wheel_scale` | true | correct encoder distance with the camera |
+| `back_out` | true | wedged at a wall -> reverse 30 cm |
+| `invert_drive` | (empty) | true = directions swapped (normally set in rover_base.yaml) |
+| `cam_x` `cam_y` `cam_z` `cam_pitch` `cam_roll` | (empty) | camera mount by hand (normally measured) |
+| `rviz` | true | false = no RViz |
+
+### While real_nav runs (2nd terminal, `source ~/rover_ws/rover_env.sh` first)
+```bash
+ros2 run rover_navigation set_speed 0.4 1.5        # driving 0.4 m/s, turning 1.5 rad/s (no numbers = show)
+ros2 run rover_navigation move                     # type 'x 2' / 'y -1' / 't 90' -> drives that far
+ros2 run rover_navigation go_to_zone excavation    # one goal: excavation | construction | start | 5.0 2.5
+ros2 run rover_navigation mission                  # the mission, if real_nav was started without mission:=true
+ros2 run rover_navigation drive_camera             # the manual window (NOT while the mission runs)
+ros2 run rover_navigation actuator extend          # actuator (NOT while mission actuator:=true runs)
+```
+
+### Maps
+```bash
+ros2 run rover_navigation save_map                 # name the last run: map_<date>_<time>
+ros2 run rover_navigation save_map arena_run1      # your own name -> stored_map:=arena_run1
+```
+Every real_nav run is stored by itself in `~/rover_maps/runs/run_<date>_<time>.db`.
+
+### Camera
+```bash
+ros2 run rover_navigation camera_calibrate         # measure the camera tilt/height by hand (rover facing open floor)
+ros2 launch rover_navigation zed_handheld.launch.py   # ZED test without the rover: carry it, see the 3-D map
+ros2 launch rover_navigation zed_obstacles.launch.py  # ZED test: obstacles in the costmap
+```
+ZED in a **USB 3** port (blue), not a hub.
+
+---------------------------------------------------------------------------------------------------
+## 3. Arduino (firmware)
+Arduino IDE (installed by install.sh):
+```bash
+~/Applications/arduino-ide_2.3.9_Linux_64bit.AppImage
+```
+**File -> Open** `~/rover_ws/firmware/rover_base/rover_base.ino`, **Tools -> Board -> Arduino Mega or
+Mega 2560**, **Tools -> Port -> /dev/ttyACM0**, **Upload**. Close the Serial Monitor before ROS.
+
+| sketch in `firmware/` | for |
+|---|---|
+| `rover_base/rover_base.ino` | **THE one for ROS** (wheels + encoders + actuator) - must be on the Arduino |
+| `actuator_test/actuator_test.ino` | actuator alone, Serial Monitor 9600: `1` = extend, `0` = retract |
+| `motor_test`, `simple_motor_test`, `direction_test`, `forward_backward` | motor tests |
+| `encoder_test`, `encoder_move` | encoder tests |
+
+After a test sketch, upload `rover_base.ino` again.
+
+Which USB port is the Arduino on?
+```bash
+ls /dev/ttyACM*
+```
+Motor / encoder direction test without ROS (rover_base.ino on the Arduino, wheels in the air):
+```bash
+python3 ~/rover_ws/firmware/wheel_test.py
+```
+Serial Monitor tests with rover_base.ino (115200 baud, "Newline"): `A E` extend, `A R` retract,
+`A S` stop, `S` stop all (wheel tests: HARDWARE_GUIDE.md step 2).
+
+### Hardware checks with ROS
+```bash
+ros2 launch rover_hardware robot.launch.py         # real rover (Arduino only, no camera) + RViz
+ros2 launch rover_hardware twin.launch.py          # real rover -> RViz + Gazebo digital twin
+ros2 run rover_hardware odom_check                 # how far the encoders THINK it drove / turned
+ros2 topic echo /encoders/left/ticks               # encoder counts (also /encoders/right/ticks)
+ros2 topic echo /actuator/position                 # actuator 0.0 (in) .. 1.0 (out)
+```
+Encoder counts for one wheel turn -> `counts_per_wheel_rev` in
+`src/rover_hardware/config/rover_base.yaml`, then rebuild (section 5).
+
+---------------------------------------------------------------------------------------------------
+## 4. Simulation (no rover needed)
+```bash
+ros2 launch rover_navigation sim_nav.launch.py                   # Gazebo + camera map + Nav2 + RViz
+ros2 launch rover_navigation sim_nav.launch.py mission:=true     # + the mission (your RViz points, as 1a)
+ros2 launch rover_navigation sim_nav.launch.py mission:=true waypoints:=zones
+ros2 launch rover_navigation sim_nav.launch.py world:=arena_test_rocks.sdf   # extra rocks
+ros2 launch rover_navigation sim_nav.launch.py headless:=true    # no Gazebo window (lighter)
+ros2 launch rover_gazebo sim.launch.py                           # Gazebo + RViz only, drive by hand:
+ros2 run teleop_twist_keyboard teleop_twist_keyboard --ros-args -p stamped:=true -r cmd_vel:=/diff_drive_controller/cmd_vel
+ros2 run rover_encoders encoder_check --ros-args -p use_sim_time:=true   # drives 1 m, checks encoders
+ros2 launch rover_description display.launch.py                  # robot model only (RViz, wheel sliders)
+ros2 run rover_navigation make_arena_map                         # re-make the arena walls map
+```
+
+---------------------------------------------------------------------------------------------------
+## 5. After changing code or a config file - rebuild
+```bash
+cd ~/rover_ws && colcon build --symlink-install
+```
+```bash
+source ~/rover_ws/rover_env.sh
+```
+Only one package (faster): `colcon build --symlink-install --packages-select rover_navigation`
+
+---------------------------------------------------------------------------------------------------
+## 6. New laptop
+```bash
+sudo apt update && sudo apt install -y git
+```
+```bash
+git clone https://github.com/Emmanuel310306/rover_ws.git ~/rover_ws
+```
+```bash
+cd ~/rover_ws && ./install.sh
+```
+REBOOT when it says so, then run `./install.sh` again. Full steps: [INSTALL.md](INSTALL.md).
+It also puts this rover's calibration files in place (`calibration/`).
+
+**Not in git** (too big): the stored camera maps in `~/rover_maps/` (~12 GB). Only needed for
+`stored_map:=...`. Copy them with a USB stick - on the OLD laptop (USB stick plugged in):
+```bash
+ls /media/$USER/
+```
+```bash
+rsync -a --info=progress2 ~/rover_maps/ /media/$USER/USB_NAME/rover_maps/
+```
+(`USB_NAME` = the name `ls` showed). On the NEW laptop:
+```bash
+rsync -a --info=progress2 /media/$USER/USB_NAME/rover_maps/ ~/rover_maps/
+```
+Only the last map (~0.6 GB) instead of all: copy `~/rover_maps/runs/run_20261224_145215/` the same way.
+
+---------------------------------------------------------------------------------------------------
+## 7. Problems
+| message / problem | do |
+|---|---|
+| `Cannot open /dev/ttyACM0 ... busy` | close the Arduino Serial Monitor / the other launch |
+| `No such file /dev/ttyACM0` | Arduino not plugged in - `ls /dev/ttyACM*`, use `port:=...` |
+| `Permission denied` on the port | log out and in once (group dialout), or reboot |
+| NO CAMERA PICTURE / ZED not found | ZED into a USB 3 port (not a hub); `nvidia-smi` must show the GPU |
+| `ros2: command not found` / package not found | `source ~/rover_ws/rover_env.sh` in this terminal |
+| actuator does not move | `rover_base.ino` uploaded? (DIR pin 42, PWM 44); battery on |
+| rover spins too much at turns | lower the turning speed in the speed window (e.g. 1.5) |

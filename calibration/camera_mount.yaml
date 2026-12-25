@@ -1,0 +1,9 @@
+# ZED mount, measured by real_nav auto calibration on 2026-12-24 14:51
+# zed_camera_link relative to base_footprint (floor under the wheel centre).
+# real_nav.launch.py reads this; launch arguments (cam_pitch:=...) override it.
+# pitch 12.1 deg down, roll 0.4 deg
+cam_x: 0.175
+cam_y: 0.0
+cam_z: 0.6735
+cam_pitch: 0.2104
+cam_roll: 0.0071

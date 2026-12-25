@@ -24,6 +24,17 @@ Visualization Manager:
       Topic:
         Value: /arena_markers
         Durability Policy: Transient Local
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Clicked points (waypoint mode)
+      Enabled: true
+      Topic:
+        Value: /waypoints
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Mission points
+      Enabled: true
+      Topic:
+        Value: /mission/points
+        Durability Policy: Transient Local
     - Class: rviz_default_plugins/Map
       Name: Arena map (PGM/YAML)
       Enabled: true

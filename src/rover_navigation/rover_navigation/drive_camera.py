@@ -1,5 +1,6 @@
 """
-drive_camera: BACKUP manual driving - the ZED camera picture in a window + keyboard driving.
+drive_camera: BACKUP manual driving - the ZED camera picture in a window + keyboard driving
+              + the LINEAR ACTUATOR by hand.
 
     ros2 launch rover_navigation manual_drive.launch.py      # Arduino + ZED + this window (no Nav2)
     ros2 run rover_navigation drive_camera                   # only the window (real_nav running,
@@ -10,9 +11,17 @@ Click into the window, then HOLD a key - the rover stops when you let go:
     Down  / S     backward              Right / D     spin right
     Up + Left ... curve                 Space         stop
     + / -         faster / slower       (or the two sliders under the picture)
+Linear actuator (PRESS once - it then moves by itself, the whole 50 s + 2 s, like
+`ros2 run rover_navigation actuator extend`):
+    E             extend (fully out)    R             retract (fully in)
+    X             stop the actuator     (or the buttons under the picture)
+    Space / red STOP button = stop EVERYTHING (wheels + actuator)
+Its position (estimate, 0 % = in, 100 % = out) is shown on the picture.
+
 Safety: the rover stops when you let go of the keys, when you click outside the window, when the
-window is closed, and anyway 0.5 s after the last command (rover_base). The camera only looks
-FORWARD - reverse slowly.
+window is closed, and anyway 0.5 s after the last command (rover_base). Closing the window also
+stops a moving actuator. The camera only looks FORWARD - reverse slowly.
+Do NOT use it while mission:=true runs (the mission moves the actuator itself).
 """
 import signal
 import time
@@ -26,10 +35,13 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from rclpy.signals import SignalHandlerOptions
 from sensor_msgs.msg import Image
+from std_msgs.msg import Float32, String
 
 MAX_SPEED, MAX_TURN = 0.74, 2.8          # m/s, rad/s = motors flat out (set_speed.py)
 KEYS = {'Up': 'fwd', 'w': 'fwd', 'W': 'fwd', 'Down': 'back', 's': 'back', 'S': 'back',
         'Left': 'left', 'a': 'left', 'A': 'left', 'Right': 'right', 'd': 'right', 'D': 'right'}
+ACT_KEYS = {'e': 'extend', 'E': 'extend', 'r': 'retract', 'R': 'retract', 'x': 'stop', 'X': 'stop'}
+FULL_MOVE = 52.0                         # s: actuator 50 s travel + 2 s push (rover_base.ino)
 
 
 def to_bgr(msg):
@@ -60,9 +72,50 @@ class DriveCamera(Node):
         self.held = set()
         self.v = self.w = 0.0                              # command now (ramped)
         self.stop_until = 0.0                              # keep sending 0 after a stop
+        # linear actuator: rover_base passes /actuator/command to the Arduino ('A E' / 'A R' / ...)
+        self.act_pub = self.create_publisher(String, '/actuator/command', 10)
+        self.create_subscription(Float32, '/actuator/position', self.on_act_pos, 10)
+        self.create_subscription(String, '/actuator/state', self.on_act_state, 10)
+        self.act_pos, self.act_state, self.act_time = None, 'stopped', 0.0
+        self.act_started = 0.0                             # when the actuator started moving
+        self.act_sent, self.act_sent_time = None, 0.0      # last command sent (no auto-repeat)
 
     def on_image(self, msg):
         self.img, self.img_time = msg, time.monotonic()
+
+    def on_act_pos(self, msg):
+        self.act_pos, self.act_time = float(msg.data), time.monotonic()
+
+    def on_act_state(self, msg):
+        if msg.data != 'stopped' and msg.data != self.act_state:
+            self.act_started = time.monotonic()
+        self.act_state, self.act_time = msg.data, time.monotonic()
+
+    def actuator(self, cmd):
+        """'extend' / 'retract' / 'stop' -> rover_base -> Arduino. A held key repeats: send once."""
+        now = time.monotonic()
+        if cmd == self.act_sent and now - self.act_sent_time < 1.0:
+            self.act_sent_time = now
+            return
+        self.act_sent, self.act_sent_time = cmd, now
+        self.act_pub.publish(String(data=cmd))
+        self.get_logger().info(f'actuator: {cmd}')
+
+    def act_moving(self):
+        return self.act_state in ('extending', 'retracting') and \
+            time.monotonic() - self.act_time < 2.0
+
+    def act_text(self):
+        """Actuator line for the picture + its colour."""
+        if time.monotonic() - self.act_time > 2.0:
+            return 'ACTUATOR: no data from the Arduino (rover_base running?)', (0, 0, 255)
+        pct = f'{100 * self.act_pos:.0f} %' if self.act_pos is not None else '? %'
+        if self.act_moving():
+            t = time.monotonic() - self.act_started
+            return (f'ACTUATOR {self.act_state.upper()}  {pct}   {t:.0f} s of ~{FULL_MOVE:.0f} s'
+                    '   (X = stop)', (0, 165, 255))
+        where = {'0 %': '  (fully in)', '100 %': '  (fully out)'}.get(pct, '')
+        return f'actuator stopped  {pct}{where}', (255, 255, 255)
 
     def target(self):
         h = self.held
@@ -92,9 +145,16 @@ class DriveCamera(Node):
             self.pub.publish(m)
 
     def stop(self):
+        """Wheels only (key released, clicked outside the window ...)."""
         self.held.clear()
         self.v = self.w = 0.0
         self.stop_until = time.monotonic() + 0.5
+
+    def stop_all(self):
+        """Space / red STOP button: wheels AND actuator."""
+        self.stop()
+        self.act_sent = None                               # always send this one
+        self.actuator('stop')
 
     def state(self):
         if not (self.v or self.w):
@@ -119,15 +179,20 @@ class DriveCamera(Node):
             cv2.putText(img, 'NO CAMERA PICTURE (is the ZED plugged into USB 3?)',
                         (20, h // 2), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 0, 255), 2)
         band = img.copy()
-        cv2.rectangle(band, (0, 0), (self.width, 40), (0, 0, 0), -1)
-        cv2.rectangle(band, (0, h - 32), (self.width, h), (0, 0, 0), -1)
+        cv2.rectangle(band, (0, 0), (self.width, 72), (0, 0, 0), -1)
+        cv2.rectangle(band, (0, h - 54), (self.width, h), (0, 0, 0), -1)
         img = cv2.addWeighted(band, 0.55, img, 0.45, 0)
         colour = (0, 255, 0) if (self.v or self.w) else (255, 255, 255)
         cv2.putText(img, self.state(), (12, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.8, colour, 2)
         cv2.putText(img, f'speed {self.speed:.2f} m/s   turn {self.turn:.1f} rad/s',
                     (self.width - 400, 28), cv2.FONT_HERSHEY_SIMPLEX, 0.7, (255, 255, 0), 2)
-        cv2.putText(img, 'HOLD: arrows / W A S D    Space = stop    + / - = speed    '
-                    'camera looks FORWARD only', (12, h - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.55,
+        text, colour = self.act_text()
+        cv2.putText(img, text, (12, 60), cv2.FONT_HERSHEY_SIMPLEX, 0.7, colour, 2)
+        cv2.putText(img, 'DRIVE: HOLD arrows / W A S D    + / - = speed    '
+                    'camera looks FORWARD only', (12, h - 32), cv2.FONT_HERSHEY_SIMPLEX, 0.55,
+                    (255, 255, 255), 1)
+        cv2.putText(img, 'ACTUATOR: E = extend   R = retract   X = stop      '
+                    'Space = STOP ALL', (12, h - 10), cv2.FONT_HERSHEY_SIMPLEX, 0.55,
                     (255, 255, 255), 1)
         return img
 
@@ -136,7 +201,7 @@ class Window:
     def __init__(self, node):
         self.n = node
         self.root = tk.Tk()
-        self.root.title('Rover - camera + keyboard driving (backup)')
+        self.root.title('Rover - camera + keyboard driving + actuator (backup)')
         self.label = tk.Label(self.root, bg='black')
         self.label.pack()
         bar = tk.Frame(self.root)
@@ -153,8 +218,15 @@ class Window:
         self.s_turn.pack(side='left', padx=10)
         for s in (self.s_speed, self.s_turn):           # keys must drive, not move the slider
             s.bind('<ButtonRelease-1>', lambda e: self.root.focus_force())
-        tk.Button(bar, text='STOP', bg='red', fg='white', width=8, takefocus=0,
-                  command=self.n.stop).pack(side='right', padx=10)
+        tk.Button(bar, text='STOP ALL', bg='red', fg='white', width=8, takefocus=0,
+                  command=self.n.stop_all).pack(side='right', padx=10)
+        act = tk.Frame(self.root)                        # actuator buttons
+        act.pack(fill='x', pady=(0, 6))
+        tk.Label(act, text='Linear actuator (moves by itself ~52 s):').pack(side='left', padx=10)
+        for text, cmd in (('EXTEND  (E)', 'extend'), ('RETRACT  (R)', 'retract'),
+                          ('STOP actuator  (X)', 'stop')):
+            tk.Button(act, text=text, width=16, takefocus=0,
+                      command=lambda c=cmd: self.act(c)).pack(side='left', padx=6)
         self.pending = {}                                # key -> scheduled release (auto-repeat)
         self.root.bind('<KeyPress>', self.on_press)
         self.root.bind('<KeyRelease>', self.on_release)
@@ -166,10 +238,17 @@ class Window:
         self.root.after(50, self.tick)
         self.root.focus_force()
 
+    def act(self, cmd):
+        self.n.act_sent = None                           # a button click always sends
+        self.n.actuator(cmd)
+        self.root.focus_force()                          # keys keep working after a click
+
     def on_press(self, e):
         k = e.keysym
         if k in ('space',):
-            self.n.stop()
+            self.n.stop_all()
+        elif k in ACT_KEYS:
+            self.n.actuator(ACT_KEYS[k])
         elif k in ('plus', 'equal', 'KP_Add'):
             self.s_speed.set(min(MAX_SPEED, self.n.speed + 0.05))
         elif k in ('minus', 'KP_Subtract'):
@@ -205,6 +284,9 @@ class Window:
         if not self.alive:
             return
         self.n.stop()
+        if self.n.act_moving():                          # don't leave it moving on its own
+            self.n.act_sent = None
+            self.n.actuator('stop')
         for _ in range(5):
             self.n.step(0.05)
             time.sleep(0.02)

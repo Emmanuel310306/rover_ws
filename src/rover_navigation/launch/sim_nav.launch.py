@@ -77,8 +77,9 @@ def stored_or_normal(context):
     mission = [TimerAction(period=20.0, actions=[Node(
         package='rover_navigation', executable='mission', name='mission', output='screen',
         emulate_tty=True, parameters=[{'use_sim_time': True,
+                                       'waypoints': lc('waypoints') or 'click',
                                        'run_time': float(lc('run_time') or 0.0),
-                                       'zone_wait': float(lc('zone_wait') or 30.0)}])])] \
+                                       'zone_wait': float(lc('zone_wait') or 0.0)}])])] \
         if lc('mission') == 'true' else []
     speed_win = [Node(package='rover_navigation', executable='speed_window', output='log',
                       parameters=[{'use_sim_time': True}])] if lc('speed_window') == 'true' else []
@@ -100,9 +101,15 @@ def generate_launch_description():
         DeclareLaunchArgument('headless', default_value='false', description='Gazebo without window'),
         DeclareLaunchArgument('new_map', default_value='true'),
         DeclareLaunchArgument('mission', default_value='false',
-                              description='true = start the zone loop automatically'),
+                              description='true = start the mission (loops YOUR points from '
+                                          'RViz, or the zones with waypoints:=zones)'),
+        DeclareLaunchArgument('waypoints', default_value='click',
+                              description='mission: click = YOUR points from RViz (Waypoint mode '
+                                          '-> Nav2 Goal clicks -> Start Waypoint Following); '
+                                          'zones = built-in excavation <-> construction loop'),
         DeclareLaunchArgument('run_time', default_value='0', description='mission: s, 0 = no limit'),
-        DeclareLaunchArgument('zone_wait', default_value='30', description='mission: s at each zone'),
+        DeclareLaunchArgument('zone_wait', default_value='0',
+                              description='mission: s it stops at each point (0 = drives on)'),
         DeclareLaunchArgument('speed_window', default_value='true',
                               description='open the speed window (2 sliders, live)'),
         DeclareLaunchArgument('live_map', default_value='auto',

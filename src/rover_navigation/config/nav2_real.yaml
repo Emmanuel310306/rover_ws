@@ -5,12 +5,25 @@
 #   left turn : right wheels FORWARD, left wheels BACKWARD
 #   right turn: left wheels FORWARD,  right wheels BACKWARD
 #   full speed: wheel 94 rpm = 9.84 rad/s x 0.075 m = 0.74 m/s  ->  0.74 / (0.52/2) = 2.8 rad/s
-#   (rover_base turns angular speed into exactly these opposite wheel speeds)
+#   (rover_base turns angular speed into exactly these opposite wheel speeds; with the wheels
+#   slipping the rover really turns ~1.35 rad/s - measured 24-Dec from the camera map)
+#
+# 24-Dec "it reaches the point, then starts to spin": the spins OVERSHOT (once ~450 deg in one
+# go). Cause: the controller may only change its turn command by max_angular_accel x 0.1 s
+# around the MEASURED turn speed - with 5.0 it kept commanding >= 0.85 rad/s while the rover
+# was still turning, and the Arduino's wound-up speed controller kept the rover turning ->
+# neither let go. Now: the turn command may drop fast (15), the smoother brakes fast (15), the
+# Arduino does not wind up (rover_base.ino pidStep), and the final heading is not checked.
 controller_server:
   ros__parameters:
+    general_goal_checker:
+      xy_goal_tolerance: 0.30            # arrived within 30 cm (0.15 was missed when the rover
+                                         # passed 20 cm beside the point -> it turned round)
+      yaw_goal_tolerance: 3.15           # ANY heading: no final spin to the clicked arrow's
+                                         # direction (the next drive turns it anyway)
     FollowPath:
       rotate_to_heading_angular_vel: 2.8   # <-- TUNE: spin speed (rad/s). 2.8 = motors at max
-      max_angular_accel: 5.0               # how fast it gets up to / down from spin speed
+      max_angular_accel: 15.0              # how fast the turn command may change (was 5.0)
       rotate_to_heading_min_angle: 0.35    # heading off by > 20 deg -> stop and SPIN (not curve)
 
 velocity_smoother:
@@ -18,4 +31,4 @@ velocity_smoother:
     max_velocity: [0.25, 0.0, 2.8]
     min_velocity: [0.0, 0.0, -2.8]
     max_accel: [1.0, 0.0, 5.0]
-    max_decel: [-1.0, 0.0, -5.0]
+    max_decel: [-1.0, 0.0, -15.0]       # a spin stops within ~0.2 s (was -5: 0.6 s = ~45 deg)

@@ -213,10 +213,28 @@ In ONE process, automatically:
    (`camera_mount`, log: `CAMERA MOUNT READY`) and saved for next time;
 2. **mapping starts** (RTAB-Map) - the camera map is built and stored WHILE driving
    (`~/rover_maps/runs/run_<date>_<time>/`), no separate mapping drive;
-3. **Nav2 + the loop**: start -> excavation (**wait 30 s**) -> construction (**wait 30 s**) ->
-   excavation (wait 30 s) -> construction (wait 30 s) -> ... with **straight-line paths**; rocks, bricks and pit holes seen by the camera are avoided with
+3. **Nav2 + YOUR points** (24-Dec): when the terminal says `MISSION READY`, set the points in
+   RViz, **Navigation 2 panel** (left side):
+   1. click **"Waypoint / Nav Through Poses Mode"**
+   2. click **"Nav2 Goal"** (top bar), then click on the map = point 1. "Nav2 Goal" again for
+      point 2, 3, ... (the clicked points show numbered on the map). Real rover: it stops within
+      30 cm of each point and does NOT turn to the arrow's direction (no final spin, 24-Dec).
+   3. click **"Start Waypoint Following"** (NOT "Start Nav Through Poses")
+
+   The rover then drives point 1 -> 2 -> ... -> last -> 1 -> 2 -> ... **until Ctrl+C**, straight
+   on from each point to the next (no stop). RViz "Mission points" shows the list, the point it
+   drives to now in yellow. **"Cancel"** in the panel = rover stops, then set new points the same
+   way; new points (steps 1-3 again) replace the old ones at any time. One point only = it drives
+   there and waits for new points. The panel's "Num of loops" is not needed (it always repeats).
+   Points closer than 0.9 m to the arena walls are moved inwards (the walls are transparent, the
+   camera does not see them, and the rover needs room to turn) - the terminal says so.
+   One plain "Nav2 Goal" click (NOT in waypoint mode) while the mission runs: the rover goes there
+   first, then the mission continues its list.
+   `waypoints:=zones` = no clicking: the built-in loop start -> excavation -> construction ->
+   excavation -> ... (zone centres from `go_to_zone.py`).
+   Paths are **straight lines**; rocks, bricks and pit holes seen by the camera are avoided with
    straight segments and REMEMBERED in the map being stored (the next trips plan around them).
-   A zone that cannot be reached is retried until it works.
+   A point that cannot be reached is retried until it works.
    **The path (blue line) is ONLY on floor the camera has already seen** - the whole arena is
    never mapped first. At the start only the floor in front of the camera is known, so the blue
    line ends at the EDGE of the seen floor; the rover drives along it looking ahead, the camera sees
@@ -232,13 +250,14 @@ In ONE process, automatically:
    camera's while driving straight and corrected live (`wheel_scale`, HARDWARE_GUIDE.md STEP 8),
    so RViz and the real rover agree over the whole 9 m arena.
 4. **Ctrl+C** in that terminal: drive cancelled, rover stops, summary printed, everything closes.
-Options: `actuator:=true` (dig / dump during the 30 s waits), `run_time:=600` (stop after 10 min),
-`speed:=0.4`. The wait time: `ros2 run rover_navigation mission --ros-args -p zone_wait:=20.0`.
-Tested 23-Dec in simulation (rocks + brick world, 15 min): 3 full cycles with the 30 s waits
+Options: `actuator:=true` (dig / dump at the points: dig at point 1, dump at point 2, dig at the
+next ...; zones: dig at excavation, dump at construction), `run_time:=600` (stop after 10 min),
+`speed:=0.4`, `zone_wait:=10` (stop 10 s at each point; default 0 = drives straight on).
+Tested 23-Dec in simulation (rocks + brick world, 15 min, built-in zones, then still with 30 s waits): 3 full cycles
 (201 / 230 / 272 s), each zone trip ONE Nav2 goal through floor not seen at the start, 0 failed
 goals; 513 planned paths, none touching unseen floor (108 ended at the edge of the seen floor and
 grew). Ctrl+C stops it cleanly. Not yet run on the real rover.
-Safety nets: zone goals are kept >= 0.9 m from the arena walls (construction centre y 0.75 ->
+Safety nets: goals are kept >= 0.9 m from the arena walls (construction centre y 0.75 ->
 0.90, still in the zone); if the rover cannot move (wedged next to a wall / rock, cannot turn) it
 reverses 30 cm slowly the way it came (`back_out:=false` = never); no progress for 45 s -> it
 turns left / right to look for more floor.
@@ -417,25 +436,37 @@ used for the map, obstacles and RTAB-Map's corrections).
 HARDWARE_GUIDE.md STEP 3.
 
 **Linear actuator (dig / dump)**: SmartElex 15D on the Arduino (wiring: HARDWARE_GUIDE.md 1g).
-`mission` homes it (fully in, ~27 s) at the start while driving, EXTENDS it fully at the excavation
-zone (25 s = dig) and RETRACTS it fully at the construction zone (25 s = dump), waiting for the
-Arduino's position feedback. Ctrl+C stops the wheels AND the actuator.
+With `actuator:=true`, `mission` homes it (fully in, ~52 s) at the start while driving, EXTENDS it
+fully at the 1st point / excavation (50 s = dig) and RETRACTS it fully at the next one /
+construction (50 s = dump), waiting for the Arduino's position feedback. Ctrl+C stops the wheels
+AND the actuator.
+**Check it by itself** (24-Dec): `ros2 run rover_navigation actuator extend` / `retract` / `stop`
+/ `50%` (no command = where is it). With real_nav or manual_drive running it goes through ROS;
+with nothing running it talks to the Arduino over USB itself (close the Serial Monitor first).
+Ctrl+C = actuator stops.
 
-### BACKUP - drive by hand, looking through the camera (separate command)
-Nothing of real_nav runs here - only the Arduino link, the ZED (picture only, light for the
-laptop) and one window with the camera picture:
+### BACKUP - drive by hand + actuator by hand, looking through the camera (separate command)
+Nothing of real_nav runs here - only the Arduino link (wheels + actuator), the ZED (picture only,
+light for the laptop) and one window with the camera picture:
 ```bash
 source ~/rover_ws/rover_env.sh
 ros2 launch rover_navigation manual_drive.launch.py
 ```
 Click into the window, then **HOLD** a key - the rover stops when you let go:
 `Up / W` forward, `Down / S` backward, `Left / A` spin left, `Right / D` spin right, two keys
-together = curve, `Space` = stop, `+ / -` = faster / slower (or the two sliders under the
-picture). It also stops when you click outside the window; closing the window ends it all.
+together = curve, `+ / -` = faster / slower (or the two sliders under the picture). It also
+stops when you click outside the window; closing the window ends it all.
+**Actuator** (25-Dec): **PRESS** once - it then moves by itself, the whole 50 s + 2 s:
+`E` = extend (out), `R` = retract (in), `X` = stop the actuator (or the 3 buttons under the
+sliders). `Space` / red **STOP ALL** button = wheels AND actuator stop. The picture shows
+`ACTUATOR EXTENDING 38 %  12 s of ~52 s` while it moves, `actuator stopped 100 % (fully out)`
+after. The Arduino restarts when manual_drive starts, so it shows 0 % at first (a full E / R still
+runs to the end). Closing the window or Ctrl+C also stops a moving actuator.
 The camera only looks forward - reverse slowly. Options: `speed:=0.4 turn_speed:=1.5`,
 `port:=/dev/ttyACM1`, `camera:=false` (keyboard only). Do NOT run it together with real_nav (both
 use the Arduino + camera). With real_nav running WITHOUT mission:=true you can open just the
-window: `ros2 run rover_navigation drive_camera` (drive by hand, the map is still stored).
+window: `ros2 run rover_navigation drive_camera` (drive by hand, the map is still stored; the
+actuator keys work there too - but not while mission:=true runs, the mission moves it itself).
 
 ### Speed while it runs
 real_nav opens a small **speed window**: 2 sliders (driving m/s, spin-turn rad/s), applied when
@@ -446,7 +477,8 @@ you let go of the slider - also during the mission. Same as typing
 ### Step 6 - In the arena
 1. Rover in the **Starting zone centre, facing the Excavation zone**, floor in front clear.
 2. `ros2 launch rover_navigation real_nav.launch.py mission:=true` -> everything (see the top of
-   section 9), cycles until you press **Ctrl+C**.
+   section 9): at `MISSION READY` set your points in RViz (Waypoint mode -> Nav2 Goal clicks ->
+   Start Waypoint Following); it loops them until you press **Ctrl+C**.
    (By hand instead: launch without mission:=true, then `ros2 run rover_navigation go_to_zone
    excavation` / `... construction`, or `ros2 run rover_navigation mission`.)
 
@@ -454,6 +486,19 @@ you let go of the slider - also during the mission. Same as typing
 * Encoder counts for ONE wheel turn: measure on the real rover (HARDWARE_GUIDE.md STEP 8-0) and
   put it in rover_base.yaml `counts_per_wheel_rev`. wheel_scale (camera vs encoders) is tested
   only with made-up test data (15 % over-count -> corrected to 0.870), not yet on the real rover.
-* Linear actuator: code + wiring done (HARDWARE_GUIDE.md 1g), not moving on the real rover yet.
+* 24-Dec "reaches the point, then starts to spin": the camera maps of the 24-Dec runs showed the
+  spins OVERSHOOTING (once ~450 deg). Fixed: real rover arrives within 0.30 m at any heading (no
+  final spin), the turn command may drop fast (max_angular_accel 15, smoother brake 15 rad/s^2,
+  config/nav2_real.yaml) and the Arduino's wheel speed controller no longer winds up (pidStep in
+  rover_base.ino - UPLOAD IT AGAIN). Model test: overshoot per stop ~36 -> ~15 deg. Not yet tried
+  on the rover; if it still overshoots: lower the spin speed in the speed window (e.g. 1.5).
+* Linear actuator: works with `firmware/actuator_test/actuator_test.ino` (24-Dec: DIR pin 42, LOW =
+  extend, 50 s, PWM 230). rover_base.ino now uses exactly that (it had DIR on pin 24 - why it did not
+  move). Upload rover_base.ino again, then check with `ros2 run rover_navigation actuator extend`.
+  Tested on the laptop with the real rover_base.ino code on a fake Arduino, not yet on the rover.
 * Real rover: camera_calibrate, straight-line known-floor paths, pit / brick detection and `move`
   are tested in simulation only.
+* YOUR points from RViz (24-Dec): tested with a stand-in Nav2 (order, loop, Cancel, new list,
+  1 point, plain Nav2 Goal in between, Ctrl+C) and in simulation with the real Nav2 (2 points, 9
+  rounds ~55 s each, a plain Nav2 Goal in between handled; 3 drives retried once after the known
+  simulation-only "Transform data too old" during a spin). Not yet on the real rover.

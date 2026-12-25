@@ -6,18 +6,28 @@ REAL ROVER: camera navigation with the ZED 2 + Arduino Mega. One command:
 
   -> EVERYTHING in one process: camera tilt/height measured from the floor (auto calibration),
      camera map built + stored WHILE driving, straight-line paths, rocks / bricks / pits avoided,
-     and the loop start -> excavation -> construction -> excavation -> ... until Ctrl+C.
-     Rover in the Starting zone centre, FACING the Excavation zone, floor in front clear.
+     and the mission loop until Ctrl+C. Rover in the Starting zone centre, FACING the Excavation
+     zone, floor in front clear.
+     YOUR POINTS: when the terminal says "MISSION READY", in RViz (Navigation 2 panel, left):
+       1. "Waypoint / Nav Through Poses Mode"
+       2. "Nav2 Goal" + click on the map = point 1; "Nav2 Goal" again = point 2, 3, ...
+          (it stops within 30 cm of each point, facing any way - no final spin)
+       3. "Start Waypoint Following"
+     -> 1 -> 2 -> ... -> last -> 1 -> ... (no stop at the points). "Cancel" = stop, set new ones.
+     waypoints:=zones = no clicking: start -> excavation -> construction -> excavation -> ...
 
 Without mission:=true it only starts the rover; then RViz "Nav2 Goal", or (2nd terminal)
       ros2 run rover_navigation go_to_zone excavation      (one goal)
       ros2 run rover_navigation mission                    (the loop)
 
 OPTIONS
-  mission:=true          start the zone loop automatically: start -> excavation (wait 30 s) ->
-                         construction (wait 30 s) -> excavation -> ... until Ctrl+C
-                         (zone_wait:=20 = other wait, actuator:=true = dig/dump during the wait,
-                         run_time:=600 = stop after 10 min, back_out:=false = never reverse)
+  mission:=true          start the mission: it waits for YOUR points from RViz (above), then
+                         loops them until Ctrl+C, driving straight on from point to point
+                         (zone_wait:=10 = stop 10 s at each point, actuator:=true = dig/dump at
+                         the points, run_time:=600 = stop after 10 min, back_out:=false = never
+                         reverse)
+  waypoints:=zones       mission without clicking: start -> excavation -> construction ->
+                         excavation -> ... (built-in zone centres)
   auto_calibrate:=false  do not measure the camera tilt at the start (use the saved values)
   speed window           opens by itself: 2 sliders = driving / turning speed, changed LIVE
                          (also during the mission; speed_window:=false = don't open it)
@@ -270,13 +280,17 @@ def setup(context):
         package='rover_navigation', executable='mission', name='mission', output='screen',
         emulate_tty=True,
         parameters=[{'actuator': lc('actuator') == 'true',
+                     'waypoints': lc('waypoints') or 'click',
                      'run_time': float(lc('run_time') or 0.0),
-                     'zone_wait': float(lc('zone_wait') or 30.0),
+                     'zone_wait': float(lc('zone_wait') or 0.0),
                      'back_out': lc('back_out') == 'true'}])])] if run_mission else []
-    if run_mission:
-        print(f"[real_nav] MISSION starts by itself: start -> excavation (wait {lc('zone_wait')} s) "
-              f"-> construction (wait {lc('zone_wait')} s) -> excavation -> ... (Ctrl+C here "
-              'stops everything)')
+    if run_mission and lc('waypoints') == 'zones':
+        print('[real_nav] MISSION starts by itself: start -> excavation -> construction -> '
+              'excavation -> ... (Ctrl+C here stops everything)')
+    elif run_mission:
+        print('[real_nav] MISSION: when it says "MISSION READY", set YOUR points in RViz: '
+              'Navigation 2 panel -> "Waypoint / Nav Through Poses Mode" -> "Nav2 Goal" clicks '
+              '-> "Start Waypoint Following" (loops them; Ctrl+C here stops everything)')
     started = []
 
     def start_rest():
@@ -371,12 +385,16 @@ def generate_launch_description():
         DeclareLaunchArgument('mission', default_value='false',
                               description='true = start the zone loop automatically: start -> '
                                           'excavation -> construction -> excavation -> ...'),
+        DeclareLaunchArgument('waypoints', default_value='click',
+                              description='mission: click = loop YOUR points from RViz (Waypoint '
+                                          'mode -> Nav2 Goal clicks -> Start Waypoint Following); '
+                                          'zones = built-in excavation <-> construction loop'),
         DeclareLaunchArgument('actuator', default_value='false',
                               description='mission: true = dig / dump with the linear actuator'),
         DeclareLaunchArgument('run_time', default_value='0',
                               description='mission: seconds, 0 = until Ctrl+C'),
-        DeclareLaunchArgument('zone_wait', default_value='30',
-                              description='mission: seconds the rover stays at each zone'),
+        DeclareLaunchArgument('zone_wait', default_value='0',
+                              description='mission: seconds the rover stops at each point (0 = drives on)'),
         DeclareLaunchArgument('back_out', default_value='true',
                               description='mission: rover wedged next to a wall / rock (cannot '
                                           'turn) -> reverse 30 cm slowly the way it came'),
