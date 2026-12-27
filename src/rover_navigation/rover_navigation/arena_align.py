@@ -424,7 +424,7 @@ class ArenaAlign(Node):
                         continue
                 turned += abs(self.turn_by(self.step))
             if best:
-                self.say('1 SEARCH', 'never two tags at once - using the best single tag')
+                self.say('1 SEARCH', 'no two tags fitted well enough - using the best single tag')
                 self.turn_to(best[1])
                 p = self.lock()
                 if p:

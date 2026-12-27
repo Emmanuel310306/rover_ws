@@ -1,0 +1,7 @@
+# encoder distance x distance_scale = real distance (camera-measured by wheel_scale).
+# Delete this file to measure again from 1.0.
+distance_scale: 1.0438
+counts_per_wheel_rev: 2500.8
+wheel_radius: 0.075
+measured_over_m: 4.2
+measured: 2026-12-27 15:47

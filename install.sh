@@ -190,6 +190,13 @@ else
   cp "$WS/calibration/camera_mount.yaml" "$HOME/rover_maps/camera_mount.yaml"
   ok "camera mount calibration -> ~/rover_maps/camera_mount.yaml"
 fi
+# this rover's encoder distance correction (measured against the camera, improved while driving)
+if [ -f "$HOME/rover_maps/wheel_scale.yaml" ]; then
+  ok "wheel distance correction already in ~/rover_maps"
+else
+  cp "$WS/calibration/wheel_scale.yaml" "$HOME/rover_maps/wheel_scale.yaml"
+  ok "wheel distance correction -> ~/rover_maps/wheel_scale.yaml"
+fi
 
 # ---- 10. Arduino IDE -------------------------------------------------------------------
 if [ $ARDUINO = 1 ]; then

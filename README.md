@@ -1,6 +1,7 @@
 # Excavation Rover – ROS 2 Jazzy + Gazebo Harmonic
 
-Autonomous excavation rover: starts in the Starting zone (always facing the Excavation zone) and
+Autonomous excavation rover: placed **anywhere in the Starting zone, facing any way**, it finds itself with
+the **ArUco tags on the walls**, turns to face the Excavation zone ([how](#start-alignment-with-aruco-tags)) and
 repeats **Excavation zone → actuator EXTEND (dig) → Construction zone → actuator RETRACT (dump)**
 until the operator stops it (Ctrl+C after the 10-minute run).
 Localization and obstacle avoidance use a **stereo depth camera (Stereolabs ZED 2)**:
@@ -18,10 +19,52 @@ git clone https://github.com/Emmanuel310306/rover_ws.git ~/rover_ws && cd ~/rove
 The 4 main commands (each SEPARATE, one at a time; every new terminal first `source ~/rover_ws/rover_env.sh`):
 ```bash
 ros2 launch rover_navigation real_nav.launch.py mission:=true   # navigation: loops YOUR points clicked in RViz
+#   + tag_align:=true  = COMPETITION START: find the wall tags, face the Excavation zone, then navigate
 ros2 run rover_navigation actuator extend                       # actuator OUT by itself (~52 s)
 ros2 run rover_navigation actuator retract                      # actuator IN by itself (~52 s)
 ros2 launch rover_navigation manual_drive.launch.py             # drive by hand (camera picture) + actuator E / R / X
 ```
+
+## Start alignment with ArUco tags
+The judges may put the rover anywhere in the Starting zone, facing any way. With `tag_align:=true` it finds
+out by itself where it stands and turns to face the Excavation zone **before** navigation starts:
+```bash
+source ~/rover_ws/rover_env.sh
+```
+```bash
+ros2 launch rover_navigation real_nav.launch.py mission:=true tag_align:=true
+```
+**The rover turns on the spot by itself about 10-20 s after this command - keep 1 m away.**
+
+| step in the terminal | what the rover does |
+|---|---|
+| `1 SEARCH` | turns ~35 deg, stops, looks for tags, turns on ... |
+| `2 LOCK` | works out its position + direction from the tags (several pictures must agree) |
+| `3 ALIGN` | turns to face the Excavation zone |
+| `4 VERIFY` | stands still, checks camera against gyro |
+| **`ARENA ALIGNED`** | mapping, navigation (and the mission) start |
+| `ALIGN FAILED: ...` | rover stopped, navigation does NOT start; the line says why |
+
+A window "START ALIGNMENT - camera" shows the live picture with a green frame around every tag it sees.
+
+**Where the 4 tags go** (seen from above; DICT_4X4_50, black square 160 mm, centre 0.35 m above the floor, upright):
+```
+   side wall (9 m)
+   +---[2]-----------[3]-------- ...        corner -> tag 2: 0.25 m    corner -> tag 3: 1.40 m
+   |
+  [0]                                       corner -> tag 0: 0.25 m    corner -> tag 1: 1.40 m
+   |      STARTING ZONE
+   |        2 m x 2 m         ----> Excavation zone
+  [1]
+   |
+ end wall (5 m)
+```
+Print them for practice: [tags/start_tags_A4.pdf](tags/start_tags_A4.pdf) at **100 %** (the black square must measure
+160 mm). Other places or size: `src/rover_navigation/config/start_tags.yaml`. More: [COMMANDS.md](COMMANDS.md) section 1d.
+
+**Tested so far:** Gazebo - within about 4 cm and 2 deg. Real rover, first run (27-Dec-2026) - it aligned: found the tags
+after a full turn, turned 74 deg and ended (70 s after the command) at -0.5 deg by its own measurement (not checked by hand), using only ONE tag because the
+pairs it saw did not fit the positions above closely enough. So: measure the tag positions well.
 
 ## Real rover - everyday commands
 ```bash
@@ -53,6 +96,7 @@ cd ~/rover_ws && colcon build --symlink-install
 source ~/rover_ws/rover_env.sh
 ros2 launch rover_navigation sim_nav.launch.py          # Gazebo + VSLAM + Nav2 + RViz
 ros2 launch rover_navigation sim_nav.launch.py mission:=true   # same + the mission (your RViz points, or waypoints:=zones)
+ros2 launch rover_navigation sim_nav.launch.py tag_align:=true x:=0.8 y:=3.7 yaw:=2.5   # start anywhere: tag alignment
 # 2nd terminal (source rover_env.sh first):
 ros2 run rover_navigation mission                       # autonomous cycles, Ctrl+C stops the rover
 ros2 run rover_navigation go_to_zone excavation         # or one goal by hand
@@ -67,10 +111,11 @@ and **[HARDWARE_GUIDE.md](HARDWARE_GUIDE.md)** (Arduino Mega, BTS7960 drivers, e
 | `rover_gazebo` | Arena world from `world.STL` (+ test world with extra rocks), textures, `sim.launch.py`, arena markers |
 | `rover_encoders` | `encoder_sim`, `encoder_monitor` (counts → rpm / distance / RViz text), `encoder_check` |
 | `rover_hardware` | `rover_base` (laptop ↔ Arduino Mega serial bridge, odometry), digital twin (`twin.launch.py`), `odom_check` |
-| `rover_navigation` | VSLAM (`vslam.launch.py`), Nav2 (`navigation.launch.py`, `nav2_params.yaml`), `sim_nav.launch.py`, `real_nav.launch.py`, `mission`, `go_to_zone`, `move`, `drive_camera` + `manual_drive.launch.py` (camera + keyboard backup), `speed_window`, `camera_calibrate`, `camera_mount` (auto tilt/height at start), `pit_detector` (pits + flat bricks), `map_combiner` (known-floor planning map), `wheel_scale` (encoder distance corrected by the camera), `vo_watchdog`, `make_arena_map`, arena maps, ZED 2 handheld tests |
+| `rover_navigation` | VSLAM (`vslam.launch.py`), Nav2 (`navigation.launch.py`, `nav2_params.yaml`), `sim_nav.launch.py`, `real_nav.launch.py`, `mission`, `go_to_zone`, `move`, `drive_camera` + `manual_drive.launch.py` (camera + keyboard backup), `speed_window`, `camera_calibrate`, `camera_mount` (auto tilt/height at start), `pit_detector` (pits + flat bricks), `map_combiner` (known-floor planning map), `wheel_scale` (encoder distance corrected by the camera), `vo_watchdog`, `make_arena_map`, `arena_align` + `tag_pose` + `align_view` (start alignment with ArUco tags), arena maps, ZED 2 handheld tests |
 | `rover_planner` | Nav2 planner plugin `StraightLinePlanner`: one straight line to the goal, straight segments around obstacles, only on seen floor (path to the edge of the seen floor while the goal is not seen yet) (C++) |
 | `firmware/` | Arduino Mega sketches: `rover_base.ino` (ROS bridge, wheel PID, actuator) and test sketches (`actuator_test.ino` ...) |
-| `calibration/` | this rover's camera mount + ZED 2 factory calibration (install.sh puts them in place) |
+| `calibration/` | this rover's camera mount, wheel distance correction + ZED 2 factory calibration (install.sh puts them in place) |
+| `tags/` | the 4 start tags to print (A4 PDF) |
 
 Not in this repository: the ZED ROS 2 driver (build `stereolabs/zed-ros2-wrapper` v5.6.1 in `~/zed_ws`,
 needs the ZED SDK 5.6.1 + CUDA).
@@ -80,7 +125,7 @@ Origin = inner arena corner at the Construction Zone, x along 9 m, y along 5 m, 
 
 | zone | x [m] | y [m] | centre |
 |---|---|---|---|
-| Starting | 0 – 2 | 3 – 5 | **(1.0, 4.0)** ← rover spawns here, facing +x |
+| Starting | 0 – 2 | 3 – 5 | **(1.0, 4.0)** ← rover spawns here, facing +x (real rover with `tag_align:=true`: anywhere, any way) |
 | Construction | 0 – 2 | 0 – 1.5 | (1.0, 0.75) |
 | Obstacle | 2 – 6 | 0 – 5 | |
 | Excavation | 6 – 9 | 0 – 5 | (7.5, 2.5) |

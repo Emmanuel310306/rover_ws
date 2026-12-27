@@ -109,7 +109,7 @@ no picture / scrambled picture (`camera_window:=false` = no window). RViz stays 
 
 What the terminal shows: `1 SEARCH` (turning, looking for tags) -> `2 LOCK` (position found) ->
 `3 ALIGN` (turning to the Excavation zone) -> `4 VERIFY` -> **`ARENA ALIGNED`** -> navigation starts.
-Takes 15-60 s. `ALIGN FAILED` = the rover stopped and navigation did NOT start; the line says why.
+Takes 15-70 s. `ALIGN FAILED` = the rover stopped and navigation did NOT start; the line says why.
 
 **The 4 tags** (DICT_4X4_50, black square 160 mm, centre 0.35 m above the floor, upright). "Corner" =
 where the end wall and the side wall of the Starting zone meet:
@@ -294,6 +294,7 @@ Only the last map (~0.6 GB) instead of all: copy `~/rover_maps/runs/run_20261224
 | `ros2: command not found` / package not found | `source ~/rover_ws/rover_env.sh` in this terminal |
 | actuator does not move | `rover_base.ino` uploaded? (DIR pin 42, PWM 44); battery on |
 | `ALIGN FAILED: no usable start tags` | tags upright, 160 mm, at the places in 1d, no glare, not covered |
+| `no two tags fitted well enough` (it then uses 1 tag) | never 2 tags in view, or their places do not match - measure them again: the table in 1d or `start_tags.yaml` is a few cm off |
 | `ALIGN FAILED: the rover does not turn` | battery / E-stop / Arduino USB |
 | `no camera picture` / `picture is SCRAMBLED` | push the ZED plug fully in, other USB 3 port, no hub, other cable |
 | alignment went wrong - why? | pictures + turning log of the last run: `~/.ros/arena_align/` |

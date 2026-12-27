@@ -165,6 +165,10 @@ Ctrl+C stop verified in Gazebo: rover driving at 0.25 m/s -> 0.00 m/s, summary p
 | `rover_navigation/config/nav2_params.yaml` | Nav2 settings |
 | `rover_navigation/config/navigate_rover.xml` | Nav2 behaviour without "back up" (camera cannot see behind) |
 | `rover_navigation/rover_navigation/go_to_zone.py` | `go_to_zone excavation / construction / start` |
+| `rover_navigation/rover_navigation/arena_align.py` | start alignment: search tags → lock → turn → verify (`tag_align:=true`) |
+| `rover_navigation/rover_navigation/tag_pose.py` | finds the ArUco tags in the picture, calculates the rover's position |
+| `rover_navigation/rover_navigation/align_view.py` | window with the camera picture during the alignment |
+| `rover_navigation/config/start_tags.yaml` | where the 4 tags are, their size |
 | `rover_navigation/rover_navigation/vo_watchdog.py` | restarts camera tracking if it gets lost |
 | `rover_gazebo/launch/sim.launch.py slam:=true` | simulation in VSLAM mode (used by sim_nav) |
 
@@ -475,7 +479,9 @@ you let go of the slider - also during the mission. Same as typing
 `speed:=0.4 turn_speed:=1.5` = start values.
 
 ### Step 6 - In the arena
-1. Rover in the **Starting zone centre, facing the Excavation zone**, floor in front clear.
+1. Rover **anywhere in the Starting zone, facing any way** -> add `tag_align:=true` to the command: it finds
+   the wall tags and turns to the Excavation zone first (COMMANDS.md section 1d).
+   Without `tag_align`: YOU put it in the **centre, facing the Excavation zone**, floor in front clear.
 2. `ros2 launch rover_navigation real_nav.launch.py mission:=true` -> everything (see the top of
    section 9): at `MISSION READY` set your points in RViz (Waypoint mode -> Nav2 Goal clicks ->
    Start Waypoint Following); it loops them until you press **Ctrl+C**.
@@ -483,9 +489,12 @@ you let go of the slider - also during the mission. Same as typing
    excavation` / `... construction`, or `ros2 run rover_navigation mission`.)
 
 ### Not done yet
+* Start alignment (tag_align): first real run 27-Dec 17:12 ended `ARENA ALIGNED` (heading -0.5 deg, by the rover's own
+  measurement), but with one tag only: tags 0+2 and 0+1 were seen together and did not fit the layout closely
+  enough. Likely the tags hung a few cm off - measure them again. Final direction not yet checked by hand.
 * Encoder counts for ONE wheel turn: measure on the real rover (HARDWARE_GUIDE.md STEP 8-0) and
   put it in rover_base.yaml `counts_per_wheel_rev`. wheel_scale (camera vs encoders) is tested
-  only with made-up test data (15 % over-count -> corrected to 0.870), not yet on the real rover.
+  only with made-up test data (15 % over-count -> corrected to 0.870); real rover 27-Dec: 1.044, over 4.2 m only.
 * 24-Dec "reaches the point, then starts to spin": the camera maps of the 24-Dec runs showed the
   spins OVERSHOOTING (once ~450 deg). Fixed: real rover arrives within 0.30 m (0.15 m since 27-Dec) at any heading (no
   final spin), the turn command may drop fast (max_angular_accel 15, smoother brake 15 rad/s^2,
