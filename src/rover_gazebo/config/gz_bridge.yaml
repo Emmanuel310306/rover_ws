@@ -33,6 +33,12 @@
   gz_type_name: "gz.msgs.CameraInfo"
   direction: GZ_TO_ROS
 
+- ros_topic_name: "/stereo/imu"
+  gz_topic_name: "/stereo/imu"
+  ros_type_name: "sensor_msgs/msg/Imu"
+  gz_type_name: "gz.msgs.IMU"
+  direction: GZ_TO_ROS
+
 # ---- Ground truth (simulation only, for checking encoders/odometry) ----
 - ros_topic_name: "/ground_truth/odom"
   gz_topic_name: "/model/rover/ground_truth"

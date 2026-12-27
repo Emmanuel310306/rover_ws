@@ -89,6 +89,21 @@
   <xacro:stereo_eye side="left"  y="${stereo_baseline/2}"  sensor_type="rgbd_camera" topic="stereo/left"/>
   <xacro:stereo_eye side="right" y="${-stereo_baseline/2}" sensor_type="camera" topic="stereo/right/image_raw"/>
 
+  <!-- gyro + accelerometer inside the camera, like the real ZED 2 (used by arena_align) -->
+  <gazebo reference="camera_link">
+    <sensor name="camera_imu" type="imu">
+      <always_on>true</always_on>
+      <update_rate>100</update_rate>
+      <topic>stereo/imu</topic>
+      <gz_frame_id>camera_link</gz_frame_id>
+      <imu><angular_velocity>
+        <x><noise type="gaussian"><mean>0.0</mean><stddev>0.004</stddev></noise></x>
+        <y><noise type="gaussian"><mean>0.0</mean><stddev>0.004</stddev></noise></y>
+        <z><noise type="gaussian"><mean>0.0</mean><stddev>0.004</stddev></noise></z>
+      </angular_velocity></imu>
+    </sensor>
+  </gazebo>
+
   <!-- Ground-truth pose of the rover from Gazebo (for checking the encoders / odometry only;
        does not exist on the real robot). Bridged to /ground_truth/odom. -->
   <gazebo>

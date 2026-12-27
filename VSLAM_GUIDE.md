@@ -151,7 +151,7 @@ Ctrl+C stop verified in Gazebo: rover driving at 0.25 m/s -> 0.00 m/s, summary p
 | Driving speed | `src/rover_navigation/config/nav2_params.yaml` | `FollowPath.desired_linear_vel: 0.25` + `velocity_smoother.max_velocity` (m/s) |
 | Turning speed | same | `rotate_to_heading_angular_vel: 0.5` + `velocity_smoother.max_velocity` (rad/s) |
 | Distance kept from obstacles | same | `inflation_radius` (local 0.8, global 1.0) + global `robot_radius: 0.48` |
-| "Arrived" tolerance | same | `xy_goal_tolerance: 0.3` (m) |
+| "Arrived" tolerance | `nav2_real.yaml` (real rover) | `xy_goal_tolerance: 0.15` (m) |
 | Rover outline | same | `footprint` (both costmaps) – measure the real rover |
 | Zone positions | `go_to_zone.py` | `ZONES = {...}` |
 | Keep the map between runs | launch with | `new_map:=false` (map is saved in `~/.ros/rover_vslam.db`) |
@@ -218,7 +218,7 @@ In ONE process, automatically:
    1. click **"Waypoint / Nav Through Poses Mode"**
    2. click **"Nav2 Goal"** (top bar), then click on the map = point 1. "Nav2 Goal" again for
       point 2, 3, ... (the clicked points show numbered on the map). Real rover: it stops within
-      30 cm of each point and does NOT turn to the arrow's direction (no final spin, 24-Dec).
+      15 cm of each point and does NOT turn to the arrow's direction (no final spin, 24-Dec).
    3. click **"Start Waypoint Following"** (NOT "Start Nav Through Poses")
 
    The rover then drives point 1 -> 2 -> ... -> last -> 1 -> 2 -> ... **until Ctrl+C**, straight
@@ -487,7 +487,7 @@ you let go of the slider - also during the mission. Same as typing
   put it in rover_base.yaml `counts_per_wheel_rev`. wheel_scale (camera vs encoders) is tested
   only with made-up test data (15 % over-count -> corrected to 0.870), not yet on the real rover.
 * 24-Dec "reaches the point, then starts to spin": the camera maps of the 24-Dec runs showed the
-  spins OVERSHOOTING (once ~450 deg). Fixed: real rover arrives within 0.30 m at any heading (no
+  spins OVERSHOOTING (once ~450 deg). Fixed: real rover arrives within 0.30 m (0.15 m since 27-Dec) at any heading (no
   final spin), the turn command may drop fast (max_angular_accel 15, smoother brake 15 rad/s^2,
   config/nav2_real.yaml) and the Arduino's wheel speed controller no longer winds up (pidStep in
   rover_base.ino - UPLOAD IT AGAIN). Model test: overshoot per stop ~36 -> ~15 deg. Not yet tried

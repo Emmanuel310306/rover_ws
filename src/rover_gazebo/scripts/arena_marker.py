@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Publishes the arena STL + coloured zones as RViz markers in the 'world' frame."""
 import rclpy
+import yaml
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, DurabilityPolicy
 from visualization_msgs.msg import Marker, MarkerArray
@@ -21,6 +22,11 @@ class ArenaMarker(Node):
         super().__init__('arena_marker')
         qos = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.pub = self.create_publisher(MarkerArray, 'arena_markers', qos)
+        tags = self.declare_parameter('tags_file', '').value      # start tags (tag_align:=true)
+        self.tags = {}
+        if tags:
+            with open(tags) as f:
+                self.tags = yaml.safe_load(f)['tags']
         self.create_timer(2.0, self.publish)
         self.publish()
 
@@ -55,6 +61,19 @@ class ArenaMarker(Node):
             t.color.a = 1.0
             t.text = name
             arr.markers.append(t)
+        for i, tag in self.tags.items():
+            for k, kind in enumerate((Marker.CUBE, Marker.TEXT_VIEW_FACING)):
+                b = Marker()
+                b.header.frame_id = 'world'
+                b.ns, b.id, b.type, b.action = 'start_tags', 2 * int(i) + k, kind, Marker.ADD
+                b.pose.position.x, b.pose.position.y = float(tag['x']), float(tag['y'])
+                b.pose.position.z = float(tag['z']) + 0.25 * k
+                b.pose.orientation.w = 1.0
+                b.scale.x, b.scale.y = (0.02, 0.21) if 'x' in tag['faces'] else (0.21, 0.02)
+                b.scale.z = 0.21 if k == 0 else 0.15
+                b.color.a = 1.0
+                b.text = f'tag {i}' if k else ''
+                arr.markers.append(b)
         self.pub.publish(arr)
 
 

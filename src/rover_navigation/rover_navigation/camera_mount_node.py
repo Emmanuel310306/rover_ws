@@ -16,9 +16,9 @@ import math
 
 import numpy as np
 import rclpy
-from geometry_msgs.msg import TransformStamped
+from geometry_msgs.msg import PoseWithCovarianceStamped, TransformStamped
 from rclpy.node import Node
-from rclpy.qos import qos_profile_sensor_data
+from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_sensor_data
 from rclpy.time import Time
 from sensor_msgs.msg import CameraInfo, Image
 from tf2_ros import Buffer, StaticTransformBroadcaster, TransformListener
@@ -63,8 +63,15 @@ class CameraMount(Node):
         self.stb = StaticTransformBroadcaster(self) if self.do_tf else None
         self.publish_tf()
         self.done = False
+        # tag_align: the rover may face a wall at first -> measure only after it has turned
+        self.waiting = g('wait_for_align', False)
+        if self.waiting:
+            self.create_subscription(
+                PoseWithCovarianceStamped, '/arena_align/pose', self.on_aligned,
+                QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
         if not self.auto:
-            self.ready('auto calibration off - using the saved / given values')
+            if not self.waiting:
+                self.ready('auto calibration off - using the saved / given values')
             return
         self.tf = Buffer()
         self.tfl = TransformListener(self.tf, self)
@@ -78,6 +85,14 @@ class CameraMount(Node):
         self.t_start = self.get_clock().now()
         self.create_timer(1.0, self.check_timeout)
         self.get_logger().info('measuring the camera tilt + height from the floor in front ...')
+
+    def on_aligned(self, _):
+        if not self.waiting:
+            return
+        self.waiting = False
+        self.t_start = self.get_clock().now()
+        if not self.auto:
+            self.ready('auto calibration off - using the saved / given values')
 
     def publish_tf(self):
         if not self.do_tf:
@@ -102,7 +117,7 @@ class CameraMount(Node):
         self.get_logger().info(f'CAMERA MOUNT READY: {self.describe(self.m)}  ({why})')
 
     def check_timeout(self):
-        if not self.done and (self.get_clock().now() - self.t_start).nanoseconds * 1e-9 > self.timeout:
+        if not self.done and not self.waiting and (self.get_clock().now() - self.t_start).nanoseconds * 1e-9 > self.timeout:
             self.stop_listening()
             self.ready(f'no depth images for {self.timeout:.0f} s - kept the saved values')
 
@@ -112,7 +127,7 @@ class CameraMount(Node):
         self.subs = []
 
     def on_depth(self, img):
-        if self.done or self.info is None:
+        if self.done or self.waiting or self.info is None:
             return
         try:
             t = self.tf.lookup_transform(self.cam, img.header.frame_id, Time())

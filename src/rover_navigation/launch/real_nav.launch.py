@@ -11,7 +11,7 @@ REAL ROVER: camera navigation with the ZED 2 + Arduino Mega. One command:
      YOUR POINTS: when the terminal says "MISSION READY", in RViz (Navigation 2 panel, left):
        1. "Waypoint / Nav Through Poses Mode"
        2. "Nav2 Goal" + click on the map = point 1; "Nav2 Goal" again = point 2, 3, ...
-          (it stops within 30 cm of each point, facing any way - no final spin)
+          (it stops within 15 cm of each point, facing any way - no final spin)
        3. "Start Waypoint Following"
      -> 1 -> 2 -> ... -> last -> 1 -> ... (no stop at the points). "Cancel" = stop, set new ones.
      waypoints:=zones = no clicking: start -> excavation -> construction -> excavation -> ...
@@ -21,6 +21,10 @@ Without mission:=true it only starts the rover; then RViz "Nav2 Goal", or (2nd t
       ros2 run rover_navigation mission                    (the loop)
 
 OPTIONS
+  tag_align:=true        START ANYWHERE in the Starting zone, facing ANY way (judges place it):
+                         the rover TURNS ON THE SPOT BY ITSELF right after the launch until it
+                         sees the wall tags, works out where it is, turns to the Excavation zone,
+                         and only then starts mapping + Nav2 (+ mission). Tags: config/start_tags.yaml
   mission:=true          start the mission: it waits for YOUR points from RViz (above), then
                          loops them until Ctrl+C, driving straight on from point to point
                          (zone_wait:=10 = stop 10 s at each point, actuator:=true = dig/dump at
@@ -99,6 +103,7 @@ from rover_navigation.wheel_scale import encoder_settings, load_scale
 Z = '/zed/zed_node/'
 MAX_SPEED = 0.74      # m/s  : wheels 94 rpm x 0.075 m radius
 MAX_TURN = 2.8        # rad/s: spin on the spot with the wheels at full speed
+ALIGN_RESULT = os.path.expanduser('~/.ros/arena_start.yaml')   # written by arena_align
 
 
 def setup(context):
@@ -145,6 +150,8 @@ def setup(context):
       two_d_mode: {'true' if level else 'false'}   # ground rover: stay on the floor plane
       fixed_z_value: 0.0
       reset_odom_with_loop_closure: false   # smooth odometry; RTAB-Map does the corrections
+    sensors:
+      publish_mag: false             # no compass (competition rule)
 ''')
     # ---- camera map: EVERY RUN IS STORED, LIVE ----
     # database:=auto (default): new_map:=true  -> new folder ~/rover_maps/runs/run_<date>_<time>/
@@ -201,6 +208,11 @@ def setup(context):
         ekf_p = ekf['ekf_filter_node']['ros__parameters']
         for k in [k for k in ekf_p if k.startswith('odom1')]:
             del ekf_p[k]
+    tag_align = lc('tag_align') == 'true'
+    if tag_align and src == 'fused':
+        # the rover turns a lot from the start: the ZED reports the pose of the CAMERA, which
+        # swings around the rover centre -> let the EKF convert it (child frame + TF)
+        ekf['ekf_filter_node']['ros__parameters']['odom1_pose_use_child_frame'] = True
     ekf_file = os.path.expanduser('~/.ros/ekf_real.yaml')
     with open(ekf_file, 'w') as f:
         yaml.safe_dump(ekf, f, sort_keys=False)
@@ -258,6 +270,7 @@ def setup(context):
     mount_node = Node(
         package='rover_navigation', executable='camera_mount', name='camera_mount', output='screen',
         parameters=[{**mount, 'auto_calibrate': auto_cal, 'save': True,
+                     'wait_for_align': tag_align,
                      'calibrated_before': os.path.isfile(MOUNT_FILE),
                      'depth_topic': Z + 'depth/depth_registered',
                      'camera_info_topic': Z + 'rgb/color/rect/camera_info'}])
@@ -302,7 +315,54 @@ def setup(context):
     def on_mount_output(event):
         return start_rest() if b'CAMERA MOUNT READY' in event.text else None
 
-    return [
+    # ---- odometry: FUSION wheels + camera + gyro -> TF odom -> base_footprint (+ topic for Nav2) ----
+    def odometry(zed_odom, start=None):
+        """zed_odom = where the ZED's own odometry frame sits in odom (x, y, z, yaw).
+        start = rover pose in the map at this moment (tag_align), else it starts at 0."""
+        init = [{'initial_state': [start['x'], start['y'], 0.0, 0.0, 0.0, start['yaw']]
+                 + [0.0] * 9}] if start else []
+        return [
+            Node(package='robot_localization', executable='ekf_node', name='ekf_filter_node',
+                 output='log', parameters=[ekf_file] + init,
+                 remappings=[('odometry/filtered', '/diff_drive_controller/odom')]),
+            Node(package='tf2_ros', executable='static_transform_publisher', name='odom_to_zed_odom',
+                 arguments=[a for k, v in zip(('x', 'y', 'z', 'yaw'), zed_odom)
+                            for a in ('--' + k, str(v))]
+                 + ['--frame-id', 'odom', '--child-frame-id', 'zed_odom'])]
+
+    # ---- tag_align: find the rover in the arena, face the Excavation zone, then the rest ----
+    tags_file = os.path.join(nav, 'config', 'start_tags.yaml')
+    if tag_align:
+        print('[real_nav] TAG ALIGN: the rover will TURN ON THE SPOT BY ITSELF now - keep clear')
+        align = Node(package='rover_navigation', executable='arena_align', name='arena_align',
+                     output='screen', parameters=[{
+                         'map_origin': [float(sx), float(sy), float(syaw)], 'tags_file': tags_file,
+                         'max_turn_cmd': MAX_TURN, 'result_file': ALIGN_RESULT,
+                         'image_topic': Z + 'rgb/color/rect/image',
+                         'camera_info_topic': Z + 'rgb/color/rect/camera_info',
+                         'odom_topic': Z + 'odom', 'imu_topic': Z + 'imu/data'}])
+        aligned = []
+
+        def on_align(event):
+            if aligned or b'ARENA ALIGNED' not in event.text:
+                return None
+            aligned.append(True)
+            with open(ALIGN_RESULT) as f:
+                r = yaml.safe_load(f)
+            return odometry([r['odom_frame'][k] for k in ('x', 'y', 'z', 'yaw')], r['map']) + [
+                TimerAction(period=60.0, actions=[OpaqueFunction(function=lambda ctx: start_rest())])]
+        view = [Node(package='rover_navigation', executable='align_view', output='log',
+                     parameters=[{'tags_file': tags_file,
+                                  'image_topic': Z + 'rgb/color/rect/image'}])] \
+            if lc('camera_window') == 'true' else []
+        first = view + [align, RegisterEventHandler(OnProcessIO(
+            target_action=align, on_stdout=on_align, on_stderr=on_align))]
+    else:
+        first = odometry([cx, cy, cz, 0.0]) + [
+            # mapping + Nav2 start when the camera mount is READY (or after 60 s anyway)
+            TimerAction(period=60.0, actions=[OpaqueFunction(function=lambda ctx: start_rest())])]
+
+    return first + [
         Node(package='robot_state_publisher', executable='robot_state_publisher',
              parameters=[{'robot_description': robot_description}]),
         # Arduino bridge: drives the wheels; wheel odometry only as a topic (the EKF fuses it)
@@ -322,25 +382,18 @@ def setup(context):
             {'camera_model': 'zed2', 'publish_tf': 'false', 'publish_map_tf': 'false',
              'publish_imu_tf': 'true', 'publish_urdf': 'true',
              'ros_params_override_path': override}),
-        # FUSION: wheels + camera + gyro -> TF odom -> base_footprint (+ odom topic for Nav2)
-        Node(package='robot_localization', executable='ekf_node', name='ekf_filter_node',
-             output='log', parameters=[ekf_file],
-             remappings=[('odometry/filtered', '/diff_drive_controller/odom')]),
-        Node(package='tf2_ros', executable='static_transform_publisher', name='odom_to_zed_odom',
-             arguments=['--x', str(cx), '--y', str(cy), '--z', str(cz),
-                        '--frame-id', 'odom', '--child-frame-id', 'zed_odom']),
         # where the camera sits (TF base_footprint -> zed_camera_link); at the start it measures
         # the tilt + height from the floor in front (auto calibration), then says READY
         mount_node,
-        # arena (world) -> map: the map starts at the rover's start pose
+        # arena (world) -> map: the map starts at the rover's start pose (tag_align: fixed point)
         Node(package='tf2_ros', executable='static_transform_publisher', name='world_to_map',
              arguments=['--x', sx, '--y', sy, '--z', '0', '--yaw', syaw,
                         '--frame-id', 'world', '--child-frame-id', 'map']),
-        Node(package='rover_gazebo', executable='arena_marker.py'),
-        # mapping + Nav2 (+ mission) start when the camera mount is READY (or after 60 s anyway)
+        Node(package='rover_gazebo', executable='arena_marker.py',
+             parameters=[{'tags_file': tags_file if tag_align else ''}]),
+        # mapping + Nav2 (+ mission) start when the camera mount is READY
         RegisterEventHandler(OnProcessIO(target_action=mount_node, on_stdout=on_mount_output,
                                          on_stderr=on_mount_output)),
-        TimerAction(period=60.0, actions=[OpaqueFunction(function=lambda ctx: start_rest())]),
         Node(package='rviz2', executable='rviz2', output='log',
              arguments=['-d', os.path.join(nav, 'rviz', 'nav_real.rviz')],
              condition=IfCondition(LaunchConfiguration('rviz'))),
@@ -374,7 +427,14 @@ def generate_launch_description():
                               description='rad, + = tilted DOWN'),
         DeclareLaunchArgument('cam_roll', default_value='',
                               description='rad, + = tilted to the right (left side up)'),
+        DeclareLaunchArgument('tag_align', default_value='false',
+                              description='true = start anywhere in the Starting zone, facing any '
+                                          'way: the rover turns by itself, finds the wall tags '
+                                          'and faces the Excavation zone'),
+        DeclareLaunchArgument('camera_window', default_value='true',
+                              description='tag_align: window with the camera picture + the tags it sees'),
         # start pose in the arena (centre of the Starting zone, facing the Excavation zone)
+        # (with tag_align: where the map frame sits - leave it, the walls map is drawn for it)
         DeclareLaunchArgument('start_x', default_value='1.0'),
         DeclareLaunchArgument('start_y', default_value='4.0'),
         DeclareLaunchArgument('start_yaw', default_value='0.0'),

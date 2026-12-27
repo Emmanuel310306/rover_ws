@@ -37,6 +37,9 @@ def nodes(context):
     rgb, depth, info = lc('rgb_topic'), lc('depth_topic'), lc('camera_info_topic')
     vo = lc('visual_odometry') == 'true'
     base = lc('base_frame')
+    # tag_align: 'odom' (camera odometry) runs first, 'slam' (map) only once the start pose is known
+    stage = lc('stage')
+    do_odom, do_slam = stage in ('all', 'odom'), stage in ('all', 'slam')
     flat = lc('force_3dof')            # 'true' = ground rover (x, y, yaw only)
     # wall_matching: the rover's position on the FIXED arena map comes from matching a wall-height
     # slice of the depth camera (above the rocks) against the walls map (AMCL). RTAB-Map then only
@@ -91,13 +94,13 @@ def nodes(context):
         'Mem/InitWMWithAllNodes': 'true' if localization else 'false',
     }
 
-    return [
+    return ([
         Node(package='rtabmap_sync', executable='rgbd_sync', name='rgbd_sync', output='screen',
              parameters=[{'use_sim_time': sim, 'approx_sync': True,
                           'approx_sync_max_interval': 0.05, 'qos': 1}],
              remappings=[('rgb/image', rgb), ('depth/image', depth),
                          ('rgb/camera_info', info), ('rgbd_image', '/rgbd_image')]),
-    ] + ([
+    ] if do_odom else []) + ([
 
         Node(package='rtabmap_odom', executable='rgbd_odometry', name='rgbd_odometry',
              output='screen',
@@ -116,7 +119,7 @@ def nodes(context):
         # restarts visual odometry at the current position if it stays lost
         Node(package='rover_navigation', executable='vo_watchdog', name='vo_watchdog',
              output='screen', parameters=[{'use_sim_time': sim, 'base_frame': base}]),
-        ] if vo else []) + [
+        ] if vo and do_odom else []) + ([
 
         Node(package='rtabmap_slam', executable='rtabmap', name='rtabmap', output='screen',
              parameters=[rtab_params],
@@ -152,7 +155,8 @@ def nodes(context):
         # -> /camera/hazards (Nav2 marks them like rocks)
         Node(package='rover_navigation', executable='pit_detector', name='pit_detector',
              output='screen', parameters=[{'use_sim_time': sim, 'base_frame': base}]),
-    ] + (wall_matching_nodes(sim, base, depth, info, lc) if walls else [])
+    ] if do_slam else []) + (wall_matching_nodes(sim, base, depth, info, lc)
+                            if walls and do_slam else [])
 
 
 def wall_matching_nodes(sim, base, depth, info, lc):
@@ -236,6 +240,8 @@ def generate_launch_description():
         DeclareLaunchArgument('force_3dof', default_value='true',
                               description='true = ground rover (x, y, yaw); false = handheld 6-DoF'),
         DeclareLaunchArgument('new_map', default_value='true'),
+        DeclareLaunchArgument('stage', default_value='all',
+                              description='all, or only odom / slam (used by tag_align)'),
         DeclareLaunchArgument('database', default_value='~/.ros/rover_vslam.db'),
         # camera topics (simulation defaults; change for the real camera driver)
         DeclareLaunchArgument('rgb_topic', default_value='/stereo/left/image_raw'),

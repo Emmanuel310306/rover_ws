@@ -91,7 +91,8 @@ def generate_launch_description():
     )
     world_to_map = Node(
         package='tf2_ros', executable='static_transform_publisher',
-        arguments=['--x', x, '--y', y, '--z', '0', '--yaw', yaw,
+        arguments=['--x', LaunchConfiguration('map_x'), '--y', LaunchConfiguration('map_y'),
+                   '--z', '0', '--yaw', LaunchConfiguration('map_yaw'),
                    '--frame-id', 'world', '--child-frame-id', 'map'],
         parameters=[{'use_sim_time': True}],
         condition=IfCondition(slam),
@@ -108,7 +109,9 @@ def generate_launch_description():
                            condition=UnlessCondition(slam))
 
     arena_marker = Node(package='rover_gazebo', executable='arena_marker.py',
-                        parameters=[{'use_sim_time': True}])
+                        parameters=[{'use_sim_time': True,
+                                     'tags_file': ParameterValue(LaunchConfiguration('tags_file'),
+                                                                 value_type=str)}])
 
     rviz = Node(
         package='rviz2', executable='rviz2', output='log',
@@ -121,6 +124,11 @@ def generate_launch_description():
         DeclareLaunchArgument('x', default_value=START_X, description='spawn x (arena frame)'),
         DeclareLaunchArgument('y', default_value=START_Y, description='spawn y (arena frame)'),
         DeclareLaunchArgument('yaw', default_value=START_YAW, description='spawn yaw [rad]'),
+        # where the 'map' frame sits (default: at the rover; tag_align: fixed in the arena)
+        DeclareLaunchArgument('map_x', default_value=x),
+        DeclareLaunchArgument('map_y', default_value=y),
+        DeclareLaunchArgument('map_yaw', default_value=yaw),
+        DeclareLaunchArgument('tags_file', default_value='', description='show the start tags in RViz'),
         DeclareLaunchArgument('rviz', default_value='true'),
         DeclareLaunchArgument('headless', default_value='false', description='Gazebo server only (no GUI)'),
         DeclareLaunchArgument('world', default_value='arena.sdf',

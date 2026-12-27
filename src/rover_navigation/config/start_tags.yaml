@@ -1,0 +1,19 @@
+# ArUco tags on the walls of the STARTING ZONE - how the rover finds out where it stands and which
+# way it faces (tag_align:=true). Used by arena_align, the simulated arena and RViz.
+#
+# ARENA FRAME (same as everywhere in this project, right-handed, metres):
+#   x = from the Starting-zone end wall towards the Excavation zone (9 m side)
+#   y = from the Construction-zone side wall towards the Starting-zone side wall (5 m side), z = up
+#
+# The Shaastra summary measures y DOWN from the top-left corner instead (a left-handed frame, which
+# a camera pose solver cannot use).  Conversion:   y_here = 5.0 - y_summary
+#     tag 0 (0.00, 0.25) -> (0.00, 4.75)      tag 2 (0.25, 0.00) -> (0.25, 5.00)
+#     tag 1 (0.00, 1.40) -> (0.00, 3.60)      tag 3 (1.40, 0.00) -> (1.40, 5.00)
+dictionary: DICT_4X4_50
+tag_size: 0.160            # m, outer edge of the BLACK square (measure the print!)
+zone: [0.0, 2.0, 3.0, 5.0] # Starting zone x_min, x_max, y_min, y_max: the rover must be in here
+tags:                      # centre of the tag; faces = direction the printed side looks
+  0: {x: 0.00, y: 4.75, z: 0.35, faces: +x}     # left (end) wall, next to the corner
+  1: {x: 0.00, y: 3.60, z: 0.35, faces: +x}     # left (end) wall
+  2: {x: 0.25, y: 5.00, z: 0.35, faces: -y}     # top (side) wall, next to the corner
+  3: {x: 1.40, y: 5.00, z: 0.35, faces: -y}     # top (side) wall

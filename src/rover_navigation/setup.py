@@ -33,9 +33,11 @@ setup(
         'move = rover_navigation.move:main',
         'wheel_scale = rover_navigation.wheel_scale:main',
         'drive_camera = rover_navigation.drive_camera:main',
+        'align_view = rover_navigation.align_view:main',
         'speed_window = rover_navigation.speed_window:main',
         'pit_detector = rover_navigation.pit_detector:main',
         'camera_calibrate = rover_navigation.camera_calibrate:run',
         'camera_mount = rover_navigation.camera_mount_node:main',
+        'arena_align = rover_navigation.arena_align:main',
     ]},
 )

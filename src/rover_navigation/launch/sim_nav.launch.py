@@ -9,6 +9,9 @@ EVERYTHING for camera navigation in SIMULATION, one command:
         ros2 run rover_navigation go_to_zone excavation
         ros2 run rover_navigation go_to_zone construction
 
+START ANYWHERE (as in the competition: position and direction chosen by the judges):
+        ros2 launch rover_navigation sim_nav.launch.py tag_align:=true x:=0.8 y:=3.7 yaw:=2.5
+
 STORED MAP: map once (drive around), Ctrl+C, save it, then navigate on it:
         ros2 run rover_navigation save_map sim_map --db ~/.ros/rover_vslam.db
         ros2 launch rover_navigation sim_nav.launch.py stored_map:=sim_map
@@ -21,10 +24,11 @@ import yaml
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
 from launch.actions import (DeclareLaunchArgument, GroupAction, IncludeLaunchDescription,
-                            OpaqueFunction, TimerAction)
+                            OpaqueFunction, RegisterEventHandler, TimerAction)
 from launch.conditions import IfCondition
+from launch.event_handlers import OnProcessIO
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import Node
 
 from rover_navigation import stored_map
@@ -83,6 +87,36 @@ def stored_or_normal(context):
         if lc('mission') == 'true' else []
     speed_win = [Node(package='rover_navigation', executable='speed_window', output='log',
                       parameters=[{'use_sim_time': True}])] if lc('speed_window') == 'true' else []
+    if lc('tag_align') == 'true':
+        # rover anywhere in the Starting zone, facing any way: camera odometry -> find the tags,
+        # turn to the Excavation zone -> only then map + Nav2 (+ mission)
+        align = Node(package='rover_navigation', executable='arena_align', name='arena_align',
+                     output='screen', parameters=[{
+                         'use_sim_time': True, 'map_origin': [1.0, 4.0, 0.0],
+                         'tags_file': os.path.join(nav, 'config', 'start_tags.yaml'),
+                         'max_turn_cmd': 2.0,
+                         'image_topic': '/stereo/left/image_raw',
+                         'camera_info_topic': '/stereo/left/camera_info',
+                         'odom_topic': '/odom', 'odom_tf_frame': 'odom', 'imu_topic': '/stereo/imu',
+                         'reset_odom_service': '/rgbd_odometry/reset_odom_to_pose'}])
+        started = []
+
+        def on_align(event):
+            if started or b'ARENA ALIGNED' not in event.text:
+                return None
+            started.append(True)
+            return [inc('vslam.launch.py', dict(vslam, stage='slam')),
+                    TimerAction(period=4.0, actions=[inc('navigation.launch.py', navargs)] + extra)] \
+                + ([TimerAction(period=12.0, actions=mission[0].actions)] if mission else [])
+        view = [Node(package='rover_navigation', executable='align_view', output='log',
+                     parameters=[{'use_sim_time': True, 'image_topic': '/stereo/left/image_raw',
+                                  'tags_file': os.path.join(nav, 'config', 'start_tags.yaml')}])] \
+            if lc('camera_window') == 'true' else []
+        return speed_win + view + [
+            TimerAction(period=8.0, actions=[inc('vslam.launch.py', dict(vslam, stage='odom'))]),
+            TimerAction(period=10.0, actions=[align]),
+            RegisterEventHandler(OnProcessIO(target_action=align, on_stdout=on_align,
+                                             on_stderr=on_align))]
     return speed_win + [TimerAction(period=8.0, actions=[inc('vslam.launch.py', vslam)]),
             TimerAction(period=12.0, actions=[inc('navigation.launch.py', navargs)] + extra)] + mission
 
@@ -130,9 +164,30 @@ def generate_launch_description():
                               description='Gazebo world in rover_gazebo/worlds, e.g. '
                                           'arena_test_rocks.sdf (extra rocks not in any map)'),
 
+        DeclareLaunchArgument('tag_align', default_value='false',
+                              description='true = rover starts anywhere in the Starting zone, '
+                                          'facing any way (x, y, yaw below): finds itself with '
+                                          'the wall tags and turns to the Excavation zone'),
+        DeclareLaunchArgument('camera_window', default_value='true',
+                              description='tag_align: window with the camera picture + the tags it sees'),
+        DeclareLaunchArgument('x', default_value='1.0', description='rover start x (arena m)'),
+        DeclareLaunchArgument('y', default_value='4.0', description='rover start y (arena m)'),
+        DeclareLaunchArgument('yaw', default_value='0.0', description='rover start heading (rad)'),
+
         # 1. Gazebo + rover + controllers (map frame from VSLAM)
         inc(gz, 'sim.launch.py', {'slam': 'true', 'rviz': 'false',
                                   'world': LaunchConfiguration('world'),
+                                  'x': LaunchConfiguration('x'), 'y': LaunchConfiguration('y'),
+                                  'yaw': LaunchConfiguration('yaw'),
+                                  # tag_align: the map frame is fixed in the arena
+                                  **{'map_' + k: PythonExpression(
+                                      [f"'{v}' if '", LaunchConfiguration('tag_align'),
+                                       "' == 'true' else '", LaunchConfiguration(k), "'"])
+                                     for k, v in (('x', '1.0'), ('y', '4.0'), ('yaw', '0.0'))},
+                                  'tags_file': PythonExpression(
+                                      ["'" + os.path.join(nav, 'config', 'start_tags.yaml')
+                                       + "' if '", LaunchConfiguration('tag_align'),
+                                       "' == 'true' else ''"]),
                                   'headless': LaunchConfiguration('headless')}),
         # 2. VSLAM (after the rover and camera are up) + 3. Nav2
         OpaqueFunction(function=stored_or_normal),

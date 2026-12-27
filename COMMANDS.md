@@ -32,7 +32,7 @@ Wait for **MISSION READY** in the terminal, then in RViz (left, "Navigation 2" p
 4. click **Start Waypoint Following**
 
 The rover drives 1 -> 2 -> ... -> last -> 1 -> ... until **Ctrl+C**. It counts as "arrived" within
-30 cm of a point, facing any way, and drives straight on (no stop).
+15 cm of a point, facing any way, and drives straight on (no stop).
 * New points while it drives: do steps 1-4 again - the new list replaces the old one.
 * **Cancel** in the RViz panel = rover stops and waits for new points.
 * Points closer than 0.9 m to an arena wall are moved inwards automatically.
@@ -93,6 +93,42 @@ The actuator position (0 % = in, 100 % = out) is shown on the picture.
 Options: `speed:=0.4 turn_speed:=1.5`, `port:=/dev/ttyACM1`, `camera:=false` (no ZED, keyboard only).
 Closing the window or Ctrl+C ends it (wheels + actuator stop).
 
+### 1d. COMPETITION START: rover placed anywhere in the Starting zone, facing any way
+Add `tag_align:=true`. The rover finds itself with the ArUco tags on the Starting-zone walls, turns to
+face the Excavation zone, and only then starts the map + navigation (+ mission):
+```bash
+ros2 launch rover_navigation real_nav.launch.py mission:=true tag_align:=true
+```
+**The rover TURNS ON THE SPOT BY ITSELF about 10-20 s after this command.** Keep everybody about 1 m
+away. It needs about 50 cm free around its centre, and can slide 10-30 cm while it turns.
+It turns in short steps (~35 deg), stops, looks, turns on - that is normal.
+
+A window **"START ALIGNMENT - camera"** shows the live picture: green frame = tag it sees, red text =
+no picture / scrambled picture (`camera_window:=false` = no window). RViz stays nearly empty until
+`ARENA ALIGNED`: map and navigation start only then.
+
+What the terminal shows: `1 SEARCH` (turning, looking for tags) -> `2 LOCK` (position found) ->
+`3 ALIGN` (turning to the Excavation zone) -> `4 VERIFY` -> **`ARENA ALIGNED`** -> navigation starts.
+Takes 15-60 s. `ALIGN FAILED` = the rover stopped and navigation did NOT start; the line says why.
+
+**The 4 tags** (DICT_4X4_50, black square 160 mm, centre 0.35 m above the floor, upright). "Corner" =
+where the end wall and the side wall of the Starting zone meet:
+
+| tag | wall | centre from the corner |
+|---|---|---|
+| 0 | end wall (behind the Starting zone) | 0.25 m |
+| 1 | end wall | 1.40 m |
+| 2 | side wall (Starting-zone side) | 0.25 m |
+| 3 | side wall | 1.40 m |
+
+* Standing in the zone, looking at the corner: end wall on the LEFT, side wall on the RIGHT.
+* To practise: print [tags/start_tags_A4.pdf](tags/start_tags_A4.pdf) at **100 %** and measure the
+  black square (160 mm). Keep the white border.
+* Tags at other places or another size? Change `src/rover_navigation/config/start_tags.yaml` (measure
+  well: tags 1 cm wrong = rover about 1 cm wrong).
+* 2 tags in view are best; 1 tag also works.
+* Leave `tag_align` out = as before: YOU put the rover in the centre, facing the Excavation zone.
+
 ---------------------------------------------------------------------------------------------------
 ## 2. More real-rover commands
 
@@ -120,6 +156,7 @@ All real_nav options (`name:=value`):
 | `live_map` | auto | plan on the camera map being built |
 | `new_map` | true | false = continue the map in `database` |
 | `start_x`, `start_y`, `start_yaw` | 1.0, 4.0, 0.0 | start position in the arena (start zone centre, facing +x) |
+| `tag_align` | false | true = rover placed anywhere in the Starting zone: finds the wall tags, turns to the Excavation zone (see 1d) |
 | `odom_source` | fused | fused = encoders + ZED; wheel_imu = encoders + ZED gyro only |
 | `wheel_scale` | true | correct encoder distance with the camera |
 | `back_out` | true | wedged at a wall -> reverse 30 cm |
@@ -200,6 +237,7 @@ ros2 launch rover_navigation sim_nav.launch.py mission:=true     # + the mission
 ros2 launch rover_navigation sim_nav.launch.py mission:=true waypoints:=zones
 ros2 launch rover_navigation sim_nav.launch.py world:=arena_test_rocks.sdf   # extra rocks
 ros2 launch rover_navigation sim_nav.launch.py headless:=true    # no Gazebo window (lighter)
+ros2 launch rover_navigation sim_nav.launch.py tag_align:=true x:=0.8 y:=3.7 yaw:=2.5   # start anywhere (1d): x, y in m, yaw in rad
 ros2 launch rover_gazebo sim.launch.py                           # Gazebo + RViz only, drive by hand:
 ros2 run teleop_twist_keyboard teleop_twist_keyboard --ros-args -p stamped:=true -r cmd_vel:=/diff_drive_controller/cmd_vel
 ros2 run rover_encoders encoder_check --ros-args -p use_sim_time:=true   # drives 1 m, checks encoders
@@ -255,4 +293,8 @@ Only the last map (~0.6 GB) instead of all: copy `~/rover_maps/runs/run_20261224
 | NO CAMERA PICTURE / ZED not found | ZED into a USB 3 port (not a hub); `nvidia-smi` must show the GPU |
 | `ros2: command not found` / package not found | `source ~/rover_ws/rover_env.sh` in this terminal |
 | actuator does not move | `rover_base.ino` uploaded? (DIR pin 42, PWM 44); battery on |
+| `ALIGN FAILED: no usable start tags` | tags upright, 160 mm, at the places in 1d, no glare, not covered |
+| `ALIGN FAILED: the rover does not turn` | battery / E-stop / Arduino USB |
+| `no camera picture` / `picture is SCRAMBLED` | push the ZED plug fully in, other USB 3 port, no hub, other cable |
+| alignment went wrong - why? | pictures + turning log of the last run: `~/.ros/arena_align/` |
 | rover spins too much at turns | lower the turning speed in the speed window (e.g. 1.5) |
