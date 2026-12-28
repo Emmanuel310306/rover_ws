@@ -165,7 +165,7 @@ Ctrl+C stop verified in Gazebo: rover driving at 0.25 m/s -> 0.00 m/s, summary p
 | `rover_navigation/config/nav2_params.yaml` | Nav2 settings |
 | `rover_navigation/config/navigate_rover.xml` | Nav2 behaviour without "back up" (camera cannot see behind) |
 | `rover_navigation/rover_navigation/go_to_zone.py` | `go_to_zone excavation / construction / start` |
-| `rover_navigation/rover_navigation/arena_align.py` | start alignment: search tags → lock → turn → verify (`tag_align:=true`) |
+| `rover_navigation/rover_navigation/arena_align.py` | start alignment: look → case 1-5 → turn → check (`tag_align:=true`) |
 | `rover_navigation/rover_navigation/tag_pose.py` | finds the ArUco tags in the picture, calculates the rover's position |
 | `rover_navigation/rover_navigation/align_view.py` | window with the camera picture during the alignment |
 | `rover_navigation/config/start_tags.yaml` | where the 4 tags are, their size |
@@ -489,9 +489,12 @@ you let go of the slider - also during the mission. Same as typing
    excavation` / `... construction`, or `ros2 run rover_navigation mission`.)
 
 ### Not done yet
-* Start alignment (tag_align): first real run 27-Dec 17:12 ended `ARENA ALIGNED` (heading -0.5 deg, by the rover's own
-  measurement), but with one tag only: tags 0+2 and 0+1 were seen together and did not fit the layout closely
-  enough. Likely the tags hung a few cm off - measure them again. Final direction not yet checked by hand.
+* Start alignment (tag_align): on the real rover the 27-Dec version often kept spinning (28-Dec logs): it refused
+  every pair of tags whose distance was a few cm off, missed near tags, and needed the exact camera tilt. New logic
+  28-Dec (cases, COMMANDS.md 1d): direction from the walls, not from tag distances. Tested on the pictures of
+  that run and in simulation. Real rover 28-Dec 14:42-14:47: 6 of 6 runs aligned (cases 2, 3, 4, 5; 5-10 s, own
+  measurement within 2 deg). Case 1 not yet seen on the rover. There, tags 0-1 hung 1.10 m and 2-3 1.04 m apart
+  (start_tags.yaml: 1.15 m) - fine for the direction, position on the map up to ~10 cm off.
 * Encoder counts for ONE wheel turn: measure on the real rover (HARDWARE_GUIDE.md STEP 8-0) and
   put it in rover_base.yaml `counts_per_wheel_rev`. wheel_scale (camera vs encoders) is tested
   only with made-up test data (15 % over-count -> corrected to 0.870); real rover 27-Dec: 1.044, over 4.2 m only.

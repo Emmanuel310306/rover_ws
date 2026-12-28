@@ -101,15 +101,31 @@ ros2 launch rover_navigation real_nav.launch.py mission:=true tag_align:=true
 ```
 **The rover TURNS ON THE SPOT BY ITSELF about 10-20 s after this command.** Keep everybody about 1 m
 away. It needs about 50 cm free around its centre, and can slide 10-30 cm while it turns.
-It turns in short steps (~35 deg), stops, looks, turns on - that is normal.
+It always stops (~1.5 s) to look, then turns by one of these cases:
+
+| the camera sees | so the rover faces | what it does |
+|---|---|---|
+| **CASE 1** no tag | unknown | turns **right 90 deg**, looks again (after a full circle 45 deg further, to look in between) |
+| **CASE 2** only tag 1 (or 2) | near the end (side) wall | turns **right up to 45 deg** to see 0 + 1 (2 + 3) |
+| only tag 0 (or 3) | near the end (side) wall | turns **left up to 45 deg** to see 0 + 1 (2 + 3) |
+| **CASE 3** tags 0 + 1 | the BACK (end wall) | turns **about 180 deg** |
+| **CASE 4** tags 0 + 2 | the CORNER | turns **about 135 deg right**; if needed it looks at 2 + 3 on the way (more exact) |
+| **CASE 5** tags 2 + 3 | the SIDE wall | turns **about 90 deg right** |
+| 3 or 4 tags | - | like case 3 / 5 |
+| one tag, the other one covered | - | uses the one tag (about +-4 deg) |
+| no tag in 3 full circles | - | stops: `ALIGN FAILED`, navigation does not start |
+
+"About": it measures how it really stands from the line between the two tags (e.g. 172 deg instead of 180)
+and turns exactly that much. `CHECK` in the terminal shows the turn measured by the gyro, the camera and
+the wheel encoders (these always show more: the wheels slip in a turn).
 
 A window **"START ALIGNMENT - camera"** shows the live picture: green frame = tag it sees, red text =
 no picture / scrambled picture (`camera_window:=false` = no window). RViz stays nearly empty until
 `ARENA ALIGNED`: map and navigation start only then.
 
-What the terminal shows: `1 SEARCH` (turning, looking for tags) -> `2 LOCK` (position found) ->
-`3 ALIGN` (turning to the Excavation zone) -> `4 VERIFY` -> **`ARENA ALIGNED`** -> navigation starts.
-Takes 15-70 s. `ALIGN FAILED` = the rover stopped and navigation did NOT start; the line says why.
+What the terminal shows: `CASE ...` (what it sees + does) -> `TURN` (to the Excavation zone) -> `CHECK` ->
+**`ARENA ALIGNED`** -> navigation starts.
+Takes about 10-25 s. `ALIGN FAILED` = the rover stopped and navigation did NOT start; the line says why.
 
 **The 4 tags** (DICT_4X4_50, black square 160 mm, centre 0.35 m above the floor, upright). "Corner" =
 where the end wall and the side wall of the Starting zone meet:
@@ -124,8 +140,10 @@ where the end wall and the side wall of the Starting zone meet:
 * Standing in the zone, looking at the corner: end wall on the LEFT, side wall on the RIGHT.
 * To practise: print [tags/start_tags_A4.pdf](tags/start_tags_A4.pdf) at **100 %** and measure the
   black square (160 mm). Keep the white border.
-* Tags at other places or another size? Change `src/rover_navigation/config/start_tags.yaml` (measure
-  well: tags 1 cm wrong = rover about 1 cm wrong).
+* The rover needs to know only which tag is on which WALL; a few cm off or a bit crooked is fine for the
+  direction. For the position on the map the places matter (10 cm wrong = up to 10 cm off): if `CHECK`
+  prints other distances than expected, hang the tags right or change
+  `src/rover_navigation/config/start_tags.yaml`.
 * 2 tags in view are best; 1 tag also works.
 * Leave `tag_align` out = as before: YOU put the rover in the centre, facing the Excavation zone.
 
@@ -293,9 +311,9 @@ Only the last map (~0.6 GB) instead of all: copy `~/rover_maps/runs/run_20261224
 | NO CAMERA PICTURE / ZED not found | ZED into a USB 3 port (not a hub); `nvidia-smi` must show the GPU |
 | `ros2: command not found` / package not found | `source ~/rover_ws/rover_env.sh` in this terminal |
 | actuator does not move | `rover_base.ino` uploaded? (DIR pin 42, PWM 44); battery on |
-| `ALIGN FAILED: no usable start tags` | tags upright, 160 mm, at the places in 1d, no glare, not covered |
-| `no two tags fitted well enough` (it then uses 1 tag) | never 2 tags in view, or their places do not match - measure them again: the table in 1d or `start_tags.yaml` is a few cm off |
-| `ALIGN FAILED: the rover does not turn` | battery / E-stop / Arduino USB |
+| `ALIGN FAILED: no start tag seen` | tags on the walls, not covered (people standing in front?), no glare |
+| `CHECK: tags 0 and 1 are 1.25 m apart ... says 1.15 m` | direction is fine; for an exact position measure the tags again (1d) |
+| `the wheels do not turn` (it tries 3 times) | battery, motor switch / E-stop, Arduino USB plug |
 | `no camera picture` / `picture is SCRAMBLED` | push the ZED plug fully in, other USB 3 port, no hub, other cable |
 | alignment went wrong - why? | pictures + turning log of the last run: `~/.ros/arena_align/` |
 | rover spins too much at turns | lower the turning speed in the speed window (e.g. 1.5) |

@@ -36,14 +36,20 @@ ros2 launch rover_navigation real_nav.launch.py mission:=true tag_align:=true
 ```
 **The rover turns on the spot by itself about 10-20 s after this command - keep 1 m away.**
 
-| step in the terminal | what the rover does |
-|---|---|
-| `1 SEARCH` | turns ~35 deg, stops, looks for tags, turns on ... |
-| `2 LOCK` | works out its position + direction from the tags (several pictures must agree) |
-| `3 ALIGN` | turns to face the Excavation zone |
-| `4 VERIFY` | stands still, checks camera against gyro |
-| **`ARENA ALIGNED`** | mapping, navigation (and the mission) start |
-| `ALIGN FAILED: ...` | rover stopped, navigation does NOT start; the line says why |
+| the camera sees | so the rover faces | what it does |
+|---|---|---|
+| **CASE 1** no tag | unknown | turns **right 90 deg**, looks again (after a full circle 45 deg further, to look in between) |
+| **CASE 2** only tag 1 (or 2) | near the end (side) wall | turns **right up to 45 deg** to see 0 + 1 (2 + 3) |
+| only tag 0 (or 3) | near the end (side) wall | turns **left up to 45 deg** to see 0 + 1 (2 + 3) |
+| **CASE 3** tags 0 + 1 | the BACK (end wall) | turns **about 180 deg** |
+| **CASE 4** tags 0 + 2 | the CORNER | turns **about 135 deg right**; if needed it looks at 2 + 3 on the way (more exact) |
+| **CASE 5** tags 2 + 3 | the SIDE wall | turns **about 90 deg right** |
+| 3 or 4 tags | - | like case 3 / 5 |
+| one tag, the other one covered | - | uses the one tag (about +-4 deg) |
+| no tag in 3 full circles | - | stops: `ALIGN FAILED`, navigation does not start |
+
+Then it checks the turn with gyro, camera and wheel encoders, prints **`ARENA ALIGNED`**, and mapping +
+navigation (+ mission) start. It takes about 10-25 s.
 
 A window "START ALIGNMENT - camera" shows the live picture with a green frame around every tag it sees.
 
@@ -62,9 +68,11 @@ A window "START ALIGNMENT - camera" shows the live picture with a green frame ar
 Print them for practice: [tags/start_tags_A4.pdf](tags/start_tags_A4.pdf) at **100 %** (the black square must measure
 160 mm). Other places or size: `src/rover_navigation/config/start_tags.yaml`. More: [COMMANDS.md](COMMANDS.md) section 1d.
 
-**Tested so far:** Gazebo - within about 4 cm and 2 deg. Real rover, first run (27-Dec-2026) - it aligned: found the tags
-after a full turn, turned 74 deg and ended (70 s after the command) at -0.5 deg by its own measurement (not checked by hand), using only ONE tag because the
-pairs it saw did not fit the positions above closely enough. So: measure the tag positions well.
+**Tested so far:** new logic of 28-Dec (the one of 27-Dec needed exact tag distances and often kept spinning in the
+lab): checked on the rover's own lab pictures, in several hundred simulated starts (tags a few cm off and crooked:
+usually within 1-2 deg, at worst about 4 deg) and in Gazebo.
+**Real rover, 28-Dec-2026: 6 of 6 runs aligned** (cases 2, 3, 4 and 5), 5-10 s each, final heading within 2 deg by the
+rover's own measurement. Case 1 (no tag in view at the start) did not come up in these runs.
 
 ## Real rover - everyday commands
 ```bash

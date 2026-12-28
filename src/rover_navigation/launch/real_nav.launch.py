@@ -22,8 +22,8 @@ Without mission:=true it only starts the rover; then RViz "Nav2 Goal", or (2nd t
 
 OPTIONS
   tag_align:=true        START ANYWHERE in the Starting zone, facing ANY way (judges place it):
-                         the rover TURNS ON THE SPOT BY ITSELF right after the launch until it
-                         sees the wall tags, works out where it is, turns to the Excavation zone,
+                         the rover TURNS ON THE SPOT BY ITSELF right after the launch: looks for
+                         the wall tags, turns to the Excavation zone (cases: see arena_align.py),
                          and only then starts mapping + Nav2 (+ mission). Tags: config/start_tags.yaml
   mission:=true          start the mission: it waits for YOUR points from RViz (above), then
                          loops them until Ctrl+C, driving straight on from point to point
@@ -340,7 +340,8 @@ def setup(context):
                          'max_turn_cmd': MAX_TURN, 'result_file': ALIGN_RESULT,
                          'image_topic': Z + 'rgb/color/rect/image',
                          'camera_info_topic': Z + 'rgb/color/rect/camera_info',
-                         'odom_topic': Z + 'odom', 'imu_topic': Z + 'imu/data'}])
+                         'odom_topic': Z + 'odom', 'imu_topic': Z + 'imu/data',
+                         'wheel_odom_topic': '/wheel/odom'}])
         aligned = []
 
         def on_align(event):

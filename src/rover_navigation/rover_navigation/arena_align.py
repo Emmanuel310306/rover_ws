@@ -1,32 +1,47 @@
 """
-arena_align: the judges may put the rover ANYWHERE in the Starting zone, facing ANY way. This finds
-out where it is from the ArUco tags on the Starting-zone walls and turns it to face the Excavation
-zone. No compass. Started by real_nav / sim_nav with tag_align:=true; mapping and Nav2 wait for it.
+arena_align: the judges may put the rover ANYWHERE in the Starting zone, facing ANY way. It looks for
+the ArUco tags on the Starting-zone walls and turns to face the Excavation zone. No compass.
+Started by real_nav / sim_nav with tag_align:=true; mapping and Nav2 wait for it.
 
-  1 SEARCH    look; no 2 tags in view -> turn ~35 deg (or, if it sees one, to where
-              the others must be), STOP, look again ... (a firm turn, because a
-              gentle one stalls: the wheels must be dragged sideways; and sharp pictures, because
-              it looks only while standing). Never 2 at once in a full turn -> back to the best
-              single tag.
-  2 LOCK      stand still 2 s (no motion blur), 5 clean images (error < 1.5 px) that agree
-              -> x, y, heading in the arena
-  3 ALIGN     turn the short way to heading 0 (= Excavation zone), gyro as feedback
-  4 VERIFY    stand still 2 s, check the heading, correct it if it is off. Gyro and camera odometry
-              must agree on how far it turned - if not, back to 1 (3 tries)
-  -> "ARENA ALIGNED" in the log + result file. The launch file then starts odometry AT this pose,
-     so the map lines up with the arena; 5 (drive, avoid rocks) is the normal navigation.
+      side wall     tag 2      tag 3
+      corner +-------[2]--------[3]------
+            [0]
+      end    |   Starting zone      ---> Excavation zone (heading 0)
+      wall  [1]
 
-Turning slips the rover sideways: between LOCK and the end the camera odometry measures that.
-If the tags are not found the rover stops, and navigation does NOT start (it would drive blind).
+It always stands still, looks (~1 s), and then does ONE of these:
 
-Tags: config/start_tags.yaml.   Status: ros2 topic echo /arena_align/status
-Window with the camera picture + the tags it sees: align_view (started by the launch file).
+  CASE 1  no tag             turn RIGHT 90 deg, look again (after a full turn: 45 deg further, so it
+                             looks between the first directions; after 3 turns it gives up)
+  CASE 2  only tag 1         turn RIGHT up to 45 deg to see 0 + 1 (not so far that tag 1 is lost)
+          only tag 2         turn RIGHT up to 45 deg to see 2 + 3
+          only tag 0 or 3    turn LEFT  up to 45 deg to see 0 + 1 / 2 + 3
+          still only one     too near the wall for both in one picture: turn to where the other one
+                             must be. Tags seen one after the other count as a pair, too
+          other one covered  use the one: the way the paper faces tells the direction (+-4 deg)
+  CASE 3  tags 0 + 1         facing the BACK (end wall)     -> turn ~180 deg
+  CASE 4  tags 0 + 2         facing the CORNER              -> turn ~135 deg right. On the way it looks
+                             once more at 2 + 3, because a wall line is more exact than two papers
+  CASE 5  tags 2 + 3         facing the SIDE wall           -> turn ~90 deg right
+          3 or 4 tags        contain a wall line: same as case 3 / 5
+
+"~": it measures how it REALLY stands (e.g. 172 instead of 180 deg) from the line between the two
+tags and turns exactly that much. The turn is measured three ways: gyro in the ZED, camera odometry
+and wheel encoders (the wheels slip, so their scale is learned from the turns before). The gyro is
+the most exact one and decides; only if camera AND encoders agree that it failed, the camera does.
+Then small corrections until < 2 deg.
+  -> "ARENA ALIGNED" in the log + result file. The launch file then starts odometry AT this pose.
+If it cannot do it, it stops ("ALIGN FAILED") and navigation does NOT start (it would drive blind).
+
+Tags: config/start_tags.yaml (which wall; the exact distances only matter for the position).
+Status: ros2 topic echo /arena_align/status      Window with the camera picture: align_view.
 Every run leaves its pictures + a log of the turning in ~/.ros/arena_align/ (last run only).
 """
 import glob
 import math
 import os
 import sys
+from collections import Counter
 
 import cv2
 import numpy as np
@@ -94,16 +109,15 @@ class ArenaAlign(Node):
         self.turn_speed = g('turn_speed', 1.5)             # rad/s command (the wheels slip: the rover
         #                                                    really turns about half as fast)
         self.max_cmd = g('max_turn_cmd', 2.8)              # does not move: push harder, up to this
-        self.step = math.radians(g('search_step_deg', 35.0))
-        self.hold = g('hold_time', 2.0)
-        self.need = g('frames', 5)
-        self.max_err = g('max_error_px', 1.5)
-        self.max_split = math.radians(g('gyro_check_deg', 3.0))   # gyro <-> odometry after a turn
-        self.tries = g('tries', 3)
+        self.step = math.radians(g('search_step_deg', 90.0))      # case 1: no tag -> turn right
+        self.partner = math.radians(g('partner_step_deg', 45.0))  # case 2: one tag -> turn to its partner
+        self.hold = g('hold_time', 2.0)                    # s standing still before the final check
+        self.pictures = g('pictures', 8)                   # per look
+        self.max_split = math.radians(g('gyro_check_deg', 3.0))   # gyro <-> camera odometry
         self.tol = math.radians(g('heading_tolerance_deg', 2.0))
         # navigation knows the exact heading anyway: a few degrees left over do no harm
         self.accept = math.radians(g('heading_accept_deg', 6.0))
-        self.turns = g('search_turns', 3)                  # full turns before giving up
+        self.turns = g('search_turns', 3)                  # full turns without any tag before giving up
         self.reset_vo = g('reset_odom_service', '')        # simulation: visual odometry reset
         self.odom_tf = g('odom_tf_frame', '')              # simulation: odometry from TF, which goes
         #                                                    on with the wheels if the camera is lost
@@ -111,7 +125,14 @@ class ArenaAlign(Node):
         self.img = self.info = self.odom = None
         self.gyro_yaw, self.gyro_rate, self.gyro_t, self.gyro_rx = 0.0, 0.0, None, None
         self.R_imu = None
-        self.odd = set()                                   # tags seen that do not fit the layout
+        self.use_gyro = False                              # decided once, at the start
+        self.enc_yaw, self.enc_last = 0.0, None            # heading from the wheel encoders
+        self.found = {}                                    # what the looks said about the direction
+        self.spots = {}                                    # where each tag is (turning frame)
+        self.fix = None                                    # position at the best look
+        self.slip = None                                   # real turn / encoder turn (learned)
+        self.odom_bad = False                              # gyro says the odometry was wrong
+        self.gaps = {}                                     # measured distances between tags
         self.coast = 0.2                                   # s it goes on turning after 'stop' (learned)
         self.bad_pics = 0
         self.t_start, self.n_pic = None, 0
@@ -119,7 +140,7 @@ class ArenaAlign(Node):
         for old in glob.glob(os.path.join(DEBUG_DIR, 'look_*.jpg')):
             os.remove(old)                                 # pictures of the previous run
         self.log = open(os.path.join(DEBUG_DIR, 'turning.csv'), 'w')
-        self.log.write('time_s,command_rad_s,measured_rad_s,heading_deg\n')
+        self.log.write('time_s,command_rad_s,measured_rad_s,heading_deg,encoder_deg\n')
         self.tf = Buffer()
         self.tfl = TransformListener(self.tf, self)
         latched = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL)
@@ -133,6 +154,9 @@ class ArenaAlign(Node):
                                  lambda m: setattr(self, 'info', m), newest)
         self.create_subscription(Odometry, g('odom_topic', '/zed/zed_node/odom'),
                                  self.on_odom, qos_profile_sensor_data)
+        wheels = g('wheel_odom_topic', '')
+        if wheels:
+            self.create_subscription(Odometry, wheels, self.on_wheels, qos_profile_sensor_data)
         imu = g('imu_topic', '')                           # '' = heading from the odometry
         if imu:
             self.create_subscription(Imu, imu, self.on_imu, qos_profile_sensor_data)
@@ -184,6 +208,13 @@ class ArenaAlign(Node):
             self.gyro_yaw += self.gyro_rate * (t - self.gyro_t)
         self.gyro_t, self.gyro_rx = t, self.now()
 
+    def on_wheels(self, m):
+        q = m.pose.pose.orientation
+        y = math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+        if self.enc_last is not None:
+            self.enc_yaw += wrap(y - self.enc_last)
+        self.enc_last = y
+
     def on_odom(self, m):
         q = m.pose.pose.orientation
         if q.w or q.x or q.y or q.z:                       # all 0 = "tracking lost"
@@ -204,10 +235,8 @@ class ArenaAlign(Node):
         return self.gyro_rx is not None and self.now() - self.gyro_rx < 0.5
 
     def heading(self):
-        """Any continuous heading: gyro if there is one, else the odometry."""
-        if self.gyro_ok():
-            return self.gyro_yaw
-        return yaw_of(self.odom_base())
+        """Heading used for turning (any zero): the gyro if there is one, else the odometry."""
+        return self.gyro_yaw if self.use_gyro else yaw_of(self.odom_base())
 
     def odom_age(self):
         if self.odom_tf:
@@ -215,16 +244,17 @@ class ArenaAlign(Node):
         return self.now() - sec(self.odom.header.stamp)
 
     def fresh(self):
-        """Odometry must be alive, or the rover would turn without knowing how far: stand still
+        """The heading must be alive, or the rover would turn without knowing how far: stand still
         until it is back. -> True if it had to wait."""
-        if self.odom_age() < 1.0:
+        ok = (lambda: self.now() - self.gyro_rx < 0.5) if self.use_gyro else (lambda: self.odom_age() < 1.0)
+        if ok():
             return False
-        self.say('WAIT', 'the camera odometry paused - standing still until it is back', warn=True)
+        self.say('WAIT', 'the camera paused - standing still until it is back', warn=True)
         end = self.now() + 15.0
-        while self.odom_age() > 0.4:
+        while not ok():
             self.tick()
             if self.now() > end:
-                raise Failed('the camera odometry stopped (camera unplugged?)')
+                raise Failed('the camera stopped (ZED unplugged?)')
         return True
 
     # ---- the tags --------------------------------------------------------------------------
@@ -247,39 +277,51 @@ class ArenaAlign(Node):
         self.last_gray = gray
         return m, seen
 
-    def look_here(self, need, pictures=4):
-        """Standing still: a few sharp pictures. -> (tags in the best one, usable?, how central,
-        rover pose from it)"""
-        t0, best, n = self.now(), ((), False, 0.0, None), 0
-        while n < pictures:
+    def look_here(self):
+        """Standing still: ~8 sharp pictures -> the answer most of them agree on (TagSolver.view),
+        or None = no tag."""
+        t0, n, views, clear = self.now(), 0, [], None
+        while n < self.pictures:
             self.tick()
-            if self.now() - t0 > 5.0 and not self.bad_pics:
+            if self.now() - t0 > 5.0 and not self.bad_pics and n == 0:
                 raise Failed('no camera picture for 5 s: is the ZED still plugged in (USB 3)?')
+            if n and self.now() - t0 > 4.0:
+                break
             m, seen = self.look(after=t0)
             if m is None:
                 continue
             n += 1
-            if not seen:
-                continue
-            p = self.solve(m, seen)
-            ok = p is not None and p['err'] < 2 * self.max_err
-            if not ok:
-                self.odd |= set(seen)
-            margin = min(min(c[:, 0].min(), m.width - c[:, 0].max()) for c in seen.values()) / m.width
-            best = max(best, (tuple(sorted(seen)), ok, margin, p), key=lambda b: (b[1], len(b[0]), b[2]))
-            if ok and len(seen) >= need:
-                break
-        if n and self.n_pic < 60:                          # for finding out what went wrong
+            clear = self.last_gray if clear is None else clear
+            K = np.array(self.info.k, float).reshape(3, 3)
+            D = np.array(self.info.d, float) if len(self.info.d) else np.zeros(5)
+            self.half_view = math.atan(min(K[0, 2], m.width - K[0, 2]) / K[0, 0])
+            v = self.solver.view(seen, K, D, self.frame(m.header.frame_id)) if seen else None
+            if v:
+                views.append(v)
+                if len(v['tags']) >= max(len(w['tags']) for w in views):
+                    clear = self.last_gray
+        # the same tags in at least 3 pictures; of these the most exact kind of answer
+        count = Counter((tuple(v['tags']), v['how']) for v in views)
+        sure = [k for k, c in count.items() if c >= min(3, n)]
+        out = None
+        if sure:
+            sigma = {k: min(v['sigma'] for v in views if (tuple(v['tags']), v['how']) == k) for k in sure}
+            key = min(sure, key=lambda k: sigma[k])
+            same = [v for v in views if (tuple(v['tags']), v['how']) == key]
+            y0 = same[0]['yaw']
+            off = [wrap(v['yaw'] - y0) for v in same]
+            out = dict(same[0], yaw=wrap(y0 + float(np.median(off))),
+                       x=float(np.median([v['x'] for v in same])), y=float(np.median([v['y'] for v in same])),
+                       sigma=math.hypot(sigma[key], float(np.std(off))),
+                       bearing={i: float(np.median([v['bearing'][i] for v in same])) for i in key[0]},
+                       spot={i: np.median([v['spot'][i] for v in same], axis=0) for i in key[0]},
+                       gap={g: float(np.median([v['gap'][g] for v in same])) for g in same[0]['gap']})
+            self.gaps.update(out['gap'])
+        if clear is not None and self.n_pic < 60:          # for finding out what went wrong
             self.n_pic += 1
             cv2.imwrite(os.path.join(DEBUG_DIR, f'look_{self.n_pic:02d}_tags_'
-                                     f'{"-".join(map(str, best[0])) or "none"}.jpg'),
-                        cv2.resize(self.last_gray, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_AREA))
-        return best
-
-    def solve(self, m, seen):
-        K = np.array(self.info.k, float).reshape(3, 3)
-        D = np.array(self.info.d, float) if len(self.info.d) else np.zeros(5)
-        return self.solver.solve(seen, K, D, self.frame(m.header.frame_id))
+                                     f'{"-".join(map(str, out["tags"])) if out else "none"}.jpg'), clear)
+        return out
 
     # ---- turning ---------------------------------------------------------------------------
     def turn_by(self, angle):
@@ -287,8 +329,11 @@ class ArenaAlign(Node):
         slowly when the wheels are held by the floor, so a gentle command stalls: start firm, push
         harder until it moves, and stop early by what it is known to coast. -> angle really turned"""
         way, left = math.copysign(1.0, angle), abs(angle)
+        self.fresh()
         last, t0 = self.heading(), self.now()
         told, moved, rate, still, cmd = t0, 0.0, 0.0, t0, 0.0
+        stuck, enc0 = 0, self.enc_yaw
+        cam_a, gyro_a, enc_a = yaw_of(self.odom_base()), self.gyro_yaw, self.enc_yaw
         while left - moved > self.coast * max(rate, 0.0) and left - moved > math.radians(0.5):
             if self.fresh():                               # odometry paused, rover stood still
                 last, told, still, rate = self.heading(), self.now(), self.now(), 0.0
@@ -300,25 +345,39 @@ class ArenaAlign(Node):
             h, now = self.heading(), self.now()
             step, dt = way * wrap(h - last), max(now - told, 1e-3)   # real time: a tick can take longer
             moved, last, told = moved + step, h, now
-            rate = way * self.gyro_rate if self.gyro_ok() else rate + min(1.0, dt / 0.15) * (step / dt - rate)
+            rate = way * self.gyro_rate if self.use_gyro else rate + min(1.0, dt / 0.15) * (step / dt - rate)
             self.write_log(way * cmd, way * rate, h)
             if rate > 0.15:
                 still = now
-            if now - still > 6.0:
-                raise Failed('the rover does not turn (motor power? E-stop? Arduino USB?)')
+            if now - still > 5.0:
+                stuck += 1
+                spin = abs(self.enc_yaw - enc0) > math.radians(20)
+                why = 'the wheels spin but the rover does not turn (slipping / held by something?)' if spin \
+                    else 'the wheels do not turn (battery? motor switch / E-stop? Arduino USB?)'
+                if stuck >= 4:
+                    raise Failed('the rover does not turn: ' + why)
+                self.say('WAIT', f'{why} - trying again in 3 s ({stuck} of 3)', warn=True)
+                self.stand(3.0)
+                last, told, enc0, rate = self.heading(), self.now(), self.enc_yaw, 0.0
+                t0, still = t0 + told - now, told
+                continue
             if rate < -0.3 and moved < -math.radians(20):
                 raise Failed('the rover turns the WRONG WAY: left and right are swapped (rover_base.yaml '
                              'swap_sides / invert_drive)')
-            if now - t0 > 25.0:
+            if now - t0 > 45.0:
                 raise Failed('turning takes far too long (battery low? wheel stuck?)')
         at_stop, rate_stop, end = moved, rate, self.now() + 0.6
         while self.now() < end:
             self.tick()
             h = self.heading()
             moved, last = moved + way * wrap(h - last), h
-            self.write_log(0.0, self.gyro_rate if self.gyro_ok() else 0.0, h)
+            self.write_log(0.0, self.gyro_rate if self.use_gyro else 0.0, h)
         if rate_stop > 0.3:
             self.coast += 0.5 * (min(0.6, max(0.03, (moved - at_stop) / rate_stop)) - self.coast)
+        g, e = self.gyro_yaw - gyro_a, self.enc_yaw - enc_a
+        if self.use_gyro and abs(e) > math.radians(20) and abs(g) > math.radians(20) \
+                and abs(wrap(yaw_of(self.odom_base()) - cam_a - g)) < self.max_split:
+            self.slip = g / e                              # gyro and camera agree: scale of the encoders
         return way * moved
 
     def turn_to(self, goal):
@@ -332,7 +391,8 @@ class ArenaAlign(Node):
     def write_log(self, cmd, rate, h):
         t = self.now()
         self.t_start = self.t_start or t
-        self.log.write(f'{t - self.t_start:.2f},{cmd:.2f},{rate:.2f},{math.degrees(h):.1f}\n')
+        self.log.write(f'{t - self.t_start:.2f},{cmd:.2f},{rate:.2f},{math.degrees(h):.1f},'
+                       f'{math.degrees(self.enc_yaw):.1f}\n')
         self.log.flush()
 
     # ---- the steps -------------------------------------------------------------------------
@@ -348,136 +408,199 @@ class ArenaAlign(Node):
                 try:
                     self.frame(self.img.header.frame_id)
                     self.odom_base()
-                    return self.stand(0.5)
+                    self.stand(0.5)
+                    self.use_gyro = self.gyro_ok()
+                    return None
                 except Exception as e:                     # noqa: BLE001
                     miss = [f'camera position on the rover ({e})']
             if self.now() - t0 > 10 * (told + 1):
                 told += 1
                 self.say('WAIT', 'still no ' + ', '.join(miss), warn=True)
 
-    def lock(self):
-        """Standing still: pose from several clean pictures that agree. None = not good enough."""
-        self.drive(0.0)
-        t0 = self.now()
-        good, odo = [], []
-        while self.now() - t0 < self.hold + 3.0:
-            self.tick()
-            m, seen = self.look(after=t0 + 0.6)            # 0.6 s: rover has stopped shaking
-            if not seen:
+    def remember(self, v):
+        """Direction found by one look, as (heading in the arena) - (heading used for turning).
+        Different looks are combined; a wall line counts far more than the way a paper faces."""
+        self.found[v['how'], tuple(v['tags'])] = (wrap(v['yaw'] - self.heading()), v['sigma'])
+        # two tags of one wall seen one after the other (too near to see both at once) give the wall
+        # line as well: keep where each tag is, the rover's turn + slide in between are measured
+        o, h = self.odom_base(), self.heading()
+        here = rot(h - yaw_of(o[:3, :3]))[:2, :2] @ o[:2, 3]
+        for i, p in v['spot'].items():
+            self.spots[i] = here + rot(h)[:2, :2] @ p
+        for i, j in ((0, 1), (2, 3)):
+            if i in self.spots and j in self.spots and not {i, j} <= set(v['tags']):
+                d, w = self.spots[j] - self.spots[i], self.solver.tags[j][:2, 3] - self.solver.tags[i][:2, 3]
+                gap = float(np.hypot(*d))
+                if 0.6 < gap / float(np.hypot(*w)) < 1.5:  # else: the odometry jumped in between
+                    a = wrap(math.atan2(w[1], w[0]) - math.atan2(d[1], d[0]))
+                    if abs(wrap(a - self.found[v['how'], tuple(v['tags'])][0])) < math.radians(15):
+                        self.found['wall line', (i, j)] = (a, max(math.radians(1.2), 0.03 / gap))
+        if self.fix is None or v['sigma'] <= self.fix[0]:
+            self.fix = (v['sigma'], v['x'], v['y'], self.odom_base(), self.heading())
+
+    def offset(self):
+        """-> arena heading - turning heading, how sure (rad)"""
+        exact = {k: f for k, f in self.found.items() if f[1] < math.radians(2.0)}
+        use = list((exact or self.found).values())
+        ref = min(use, key=lambda f: f[1])[0]
+        w = [1 / f[1] ** 2 for f in use]
+        o = sum(a * wrap(f[0] - ref) for a, f in zip(w, use)) / sum(w)
+        return wrap(ref + o), 1 / math.sqrt(sum(w))
+
+    def exact(self):
+        return bool(self.found) and self.offset()[1] < math.radians(2.0)
+
+    def find(self):
+        """Look, decide, turn - the cases at the top of this file - until the direction is known."""
+        partner = {0: +1, 1: -1, 2: -1, 3: +1}             # + = left: where the other tag of its wall is
+        empty, helped, step = 0, 0, round(math.degrees(self.step))
+        per_turn = max(1, round(2 * math.pi / self.step))
+        while True:
+            v = self.look_here()
+            if v is None:
+                if self.found:                             # had one tag, lost it on the way to its partner
+                    self.say('CASE 2', 'the second tag is not visible - using what it saw before')
+                    return
+                empty += 1
+                if empty > self.turns * per_turn:
+                    raise Failed(f'no start tag seen in {self.turns} full turns. Are tags 0-3 on the walls, not '
+                                 'covered (people standing in front?), no glare? What the camera saw: '
+                                 '~/.ros/arena_align/')
+                extra = empty % per_turn == 0              # full circle: look between the old directions
+                self.say('CASE 1', f'no tag in view -> turning {step + (45 if extra else 0)} deg to the right')
+                self.turn_by(-self.step - (math.radians(45) if extra else 0.0))
                 continue
-            s = self.solve(m, seen)
-            if s and s['err'] < self.max_err:
-                good.append(s)
-                odo.append(self.odom_base())
-            if len(good) >= self.need and self.now() - t0 >= self.hold:
-                break
-        if len(good) < self.need:
-            return None
-        x, y = (float(np.median([s[k] for s in good])) for k in 'xy')
-        y0 = good[0]['yaw']
-        yaw = wrap(y0 + float(np.median([wrap(s['yaw'] - y0) for s in good])))
-        spread = np.median([math.hypot(s['x'] - x, s['y'] - y) for s in good])
-        turn = np.median([abs(wrap(s['yaw'] - yaw)) for s in good])
-        if spread > 0.04 or turn > math.radians(2.0):
-            return None
-        o = odo[-1]                                        # same moment in the odometry frame
-        oy = wrap(yaw - yaw_of(o[:3, :3]))                 # arena <- odometry (flat floor)
-        R = rot(oy)
-        self.T = matrix(R, np.array([x, y, 0.0]) - R @ o[:3, 3])
-        self.lock_gyro = self.gyro_yaw - yaw if self.gyro_ok() else None
-        self.lock_xy = (x, y)
-        tags = sorted({i for s in good for i in s['tags']})
-        self.say('2 LOCK', f'x {x:.2f} y {y:.2f} m, heading {math.degrees(yaw):.0f} deg  (tags {tags}, '
-                 f"error {np.median([s['err'] for s in good]):.2f} px, {len(good)} pictures)")
-        return x, y, yaw
+            self.remember(v)
+            tags, deg = v['tags'], math.degrees(v['yaw'])
+            sees = f'sees tag {" + ".join(map(str, tags))}'
+            if v['how'] == 'wall line':
+                n, side = (3, 'BACK (end wall)') if {0, 1} <= set(tags) else (5, 'SIDE wall')
+                self.say(f'CASE {n}', f'{sees} = facing the {side}, heading {deg:.0f} deg')
+                return
+            if self.exact() and v['how'] == 'paper':       # both tags of a wall, one after the other
+                off = math.degrees(wrap(self.heading() + self.offset()[0]))
+                self.say('CASE 2', f'{sees}, and the second tag of that wall before -> heading {off:.0f} deg')
+                return
+            if len(tags) == 1 and v['how'] == 'paper':
+                i = tags[0]
+                way, b, other = partner[i], v['bearing'][i], {0: 1, 1: 0, 2: 3, 3: 2}[i]
+                # first try: 45 deg, but the tag must stay ~10 deg inside the picture
+                turn = min(self.partner, self.half_view - math.radians(10.0) + way * b)
+                if helped == 0 and turn > math.radians(8.0):
+                    helped = 1
+                    self.say('CASE 2', f'{sees} only -> turning {math.degrees(turn):.0f} deg to the '
+                             f'{"left" if way > 0 else "right"} to see tag {other} of the same wall')
+                    self.turn_by(way * turn)
+                    continue
+                # second try (near a wall both do not fit in one picture): turn to where the other
+                # one must be; this one is remembered
+                turn = self.aim(v, other)
+                if helped < 2 and math.radians(8.0) < abs(turn) < math.radians(120.0):
+                    helped = 2
+                    self.say('CASE 2', f'{sees} only -> turning {abs(math.degrees(turn)):.0f} deg to the '
+                             f'{"left" if turn > 0 else "right"}, where tag {other} must be')
+                    self.turn_by(turn)
+                    continue
+                self.say('CASE 2', f'{sees} only, tag {other} is not visible -> using this one, heading {deg:.0f} deg')
+                self.look_at_side_wall(v)
+                return
+            self.say('CASE 4', f'{sees} = facing the CORNER, heading {deg:.0f} deg')
+            self.look_at_side_wall(v)
+            return
 
-    def where(self):
-        """Rover in the arena now = locked pose + what the odometry measured since."""
-        B = self.T @ self.odom_base()
-        return float(B[0, 3]), float(B[1, 3]), yaw_of(B[:3, :3])
+    def aim(self, v, i):
+        """How far to turn (rad, + = left) to look straight at tag i, seen from the place in v."""
+        T = self.solver.tags[i]
+        return wrap(math.atan2(T[1, 3] - v['y'], T[0, 3] - v['x']) - v['yaw'])
 
-    def find_and_lock(self):
-        for n in range(1, self.turns + 1):
-            self.say('1 SEARCH', f'looking for the start tags (turn {n} of {self.turns}): turn a bit, stop, '
-                     'look ...')
-            turned, best, aimed = 0.0, None, False
-            while turned < math.radians(360):
-                tags, ok, margin, p = self.look_here(2)
-                here = f'after {math.degrees(turned):.0f} deg: '
-                if not tags:
-                    self.say('1 SEARCH', here + 'no tag in the picture')
-                else:
-                    self.say('1 SEARCH', here + f'sees tag {", ".join(map(str, tags))}'
-                             + ('' if ok else ' - does not fit the layout'))
-                if ok and len(tags) >= 2:
-                    p = self.lock()
-                    if p:
-                        return p
-                elif ok and (best is None or margin > best[0]):
-                    best = (margin, self.heading())
-                if ok and len(tags) == 1 and not aimed:    # one tag tells roughly where the others
-                    aimed = True                           # are: turn straight to the middle of them
-                    cx, cy = np.mean([T[:2, 3] for T in self.solver.tags.values()], axis=0)
-                    e = wrap(math.atan2(cy - p['y'], cx - p['x']) - p['yaw'])
-                    if abs(e) > math.radians(10):
-                        self.turn_by(e)
-                        continue
-                turned += abs(self.turn_by(self.step))
-            if best:
-                self.say('1 SEARCH', 'no two tags fitted well enough - using the best single tag')
-                self.turn_to(best[1])
-                p = self.lock()
-                if p:
-                    return p
-            self.say('1 SEARCH', 'no usable tag in a full turn' + self.hint(), warn=True)
-        raise Failed('no usable start tags.' + (self.hint() or ' Are tags 0-3 on the walls, in view of '
-                                                'the camera, not covered, no glare?')
-                     + ' What the camera saw: ~/.ros/arena_align/')
-
-    def hint(self):
-        return '' if not self.odd else (
-            f' - SAW tags {sorted(self.odd)} but they do not fit the layout: are they upright (not '
-            'turned sideways), 160 mm, and where config/start_tags.yaml says?')
-
-    def odometry_fault(self, x, y, yaw):
-        """The turn moved the rover out of sight of the tags: is what the odometry says about it
-        believable? Text = no."""
-        if self.lock_gyro is not None and self.gyro_ok():
-            d = wrap(self.gyro_yaw - self.lock_gyro - yaw)
-            if abs(d) > self.max_split:
-                return f'gyro and camera odometry differ by {abs(math.degrees(d)):.0f} deg'
-        d = math.hypot(x - self.lock_xy[0], y - self.lock_xy[1])
-        if d > 0.7:
-            return f'the odometry jumped {d:.1f} m while turning on the spot'
-        return ''
+    def look_at_side_wall(self, v):
+        """Direction known only from the way papers face, and tags 2 + 3 are on the way to the
+        Excavation zone: look at them, they lie on one wall = exact direction."""
+        for both in (True, False):                         # both at once; not possible -> tag 3 alone
+            if self.exact() or 3 in self.spots:
+                return
+            a, b = self.aim(v, 2), self.aim(v, 3)
+            turn = wrap(b + wrap(a - b) / 2) if both else b
+            if not -math.radians(150) < turn < -math.radians(5) or (
+                    both and abs(wrap(a - b)) > 2 * self.half_view - math.radians(28)):
+                continue                                   # not on the way / too near to see both
+            self.say('LOOK', f'turning {-math.degrees(turn):.0f} deg to the right, then a look at '
+                     f'{"tags 2 + 3" if both else "tag 3"} for the exact direction')
+            self.turn_by(turn)
+            w = self.look_here()
+            if w:
+                self.remember(w)
+                v = w
+                self.say('LOOK', f'sees tag {" + ".join(map(str, w["tags"]))}, heading '
+                         f'{math.degrees(wrap(self.heading() + self.offset()[0])):.0f} deg')
+            else:
+                return
 
     def align(self):
-        """-> final pose, or None = odometry not believable, search again."""
-        for n in range(4):
-            _, _, yaw = self.where()
+        """Turn to the Excavation zone (heading 0). -> x, y, yaw in the arena."""
+        off, sure = self.offset()
+        yaw = wrap(self.heading() + off)
+        start = self.heading(), yaw_of(self.odom_base()), self.enc_yaw
+        self.say('TURN', f'{abs(math.degrees(yaw)):.0f} deg to the {"right" if yaw > 0 else "left"} to face the '
+                 f'Excavation zone (direction known to +-{math.degrees(sure):.0f} deg)')
+        for _ in range(4):
+            yaw = wrap(self.heading() + off)
             if abs(yaw) <= self.tol:
                 break
-            if n == 0:
-                self.say('3 ALIGN', f'turning {-math.degrees(yaw):.0f} deg to face the Excavation zone')
-            self.turn_to(wrap(self.heading() - yaw))
-            self.stand(0.4)                                # let the odometry catch up
-            if self.odometry_fault(*self.where()):
-                break
-        self.say('4 VERIFY', f'standing still for {self.hold:.0f} s')
+            self.turn_by(-yaw)
+            self.stand(0.4)
+        end = self.now() + 15.0                            # the odometry is needed from here on
+        while self.odom_age() > 0.5:
+            self.tick()
+            if self.now() > end:
+                raise Failed('the camera odometry stopped (picture covered / too dark?)')
         self.stand(self.hold)
-        x, y, yaw = self.where()
-        fault = self.odometry_fault(x, y, yaw)
-        if fault:
-            self.say('4 VERIFY', fault + ' - looking for the tags again', warn=True)
-            return None
+        # three independent measurements of the same turn
+        gyro = self.heading() - start[0]
+        cam = gyro + wrap(yaw_of(self.odom_base()) - start[1] - gyro)
+        enc = self.enc_yaw - start[2]
+        yaw = wrap(self.heading() + off)
+        self.say('CHECK', f'turned {math.degrees(gyro):.0f} deg (gyro), {math.degrees(cam):.0f} deg (camera)'
+                 + (f', {math.degrees(enc):.0f} deg (wheel encoders, they slip)' if self.enc_last is not None else ''))
+        if self.use_gyro and abs(cam - gyro) > self.max_split:
+            right, self.odom_bad = 'gyro', True
+            # the encoders slip (~10 % unsure): they can only show that the gyro failed completely
+            e = enc * self.slip if self.slip else None
+            if e and abs(gyro - e) > max(math.radians(20), 0.3 * abs(e)) and abs(cam - e) < 0.15 * abs(e):
+                right, yaw = 'camera', wrap(yaw + cam - gyro)
+            self.say('CHECK', f'gyro and camera differ by {abs(math.degrees(cam - gyro)):.0f} deg - '
+                     f'using the {right}', warn=True)
+            if abs(yaw) > self.tol:                        # correct it
+                self.turn_by(-yaw)
+                self.stand(0.5)
+                yaw = wrap(yaw + self.heading() - start[0] - gyro)
         if abs(yaw) > self.accept:
             raise Failed(f'heading is still {math.degrees(yaw):.1f} deg off')
-        if not self.solver.in_zone(x, y, 0.35):
-            raise Failed(f'the rover seems to have left the Starting zone (x {x:.2f} y {y:.2f})')
-        return x, y, yaw
+        return (*self.position(), yaw)
+
+    def position(self):
+        """Where the best look put it + how far it slid sideways since (camera odometry)."""
+        _, x, y, then, h = self.fix
+        now = self.odom_base()
+        slid = float(np.hypot(*(now[:2, 3] - then[:2, 3])))
+        if slid < 0.6 and not self.odom_bad:
+            d = rot(h + self.offset()[0] - yaw_of(then[:3, :3]))[:2, :2] @ (now[:2, 3] - then[:2, 3])
+            x, y = x + float(d[0]), y + float(d[1])
+        z, m = self.solver.zone, 0.25                      # it cannot be nearer to a wall than this
+        cx, cy = min(max(x, z[0] + m), z[1] - m), min(max(y, z[2] + m), z[3] - m)
+        if math.hypot(cx - x, cy - y) > 0.15:
+            self.say('CHECK', f'position x {x:.2f} y {y:.2f} is not inside the Starting zone (tags at other '
+                     'places than start_tags.yaml says?) - using the nearest place inside', warn=True)
+        for (i, j), g in sorted(self.gaps.items()):
+            want = float(np.linalg.norm(self.solver.tags[i][:3, 3] - self.solver.tags[j][:3, 3]))
+            if abs(g - want) > 0.05:
+                self.say('CHECK', f'tags {i} and {j} are {g:.2f} m apart, start_tags.yaml says {want:.2f} m: the '
+                         'direction is fine, the position on the map can be off by that much', warn=True)
+        return cx, cy
 
     def finish(self, x, y, yaw):
         """Result in arena metres -> 'map' frame, for the launch file."""
+        self.T = matrix(rot(yaw), (x, y, 0.0)) @ np.linalg.inv(self.odom_base())   # arena <- odometry
         M = np.linalg.inv(matrix(rot(self.map0[2]), (self.map0[0], self.map0[1], 0.0)))
         B, Z = M @ matrix(rot(yaw), (x, y, 0.0)), M @ self.T
         out = {'arena': {'x': x, 'y': y, 'yaw': yaw},
@@ -527,14 +650,8 @@ def main():
         os.remove(n.result)                                # never reuse the last run's start pose
     try:
         n.wait_ready()
-        for _ in range(n.tries):
-            n.find_and_lock()
-            pose = n.align()
-            if pose:
-                break
-        else:
-            raise Failed('the camera odometry cannot be trusted (picture too dark, blurred or '
-                         'covered? laptop too busy?).')
+        n.find()
+        pose = n.align()
         n.finish(*pose)
         while rclpy.ok():                                  # keep the pose / status topics alive
             rclpy.spin_once(n, timeout_sec=1.0)

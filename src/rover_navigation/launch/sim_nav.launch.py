@@ -98,6 +98,7 @@ def stored_or_normal(context):
                          'image_topic': '/stereo/left/image_raw',
                          'camera_info_topic': '/stereo/left/camera_info',
                          'odom_topic': '/odom', 'odom_tf_frame': 'odom', 'imu_topic': '/stereo/imu',
+                         'wheel_odom_topic': '/diff_drive_controller/odom',
                          'reset_odom_service': '/rgbd_odometry/reset_odom_to_pose'}])
         started = []
 
