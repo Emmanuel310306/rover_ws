@@ -23,6 +23,17 @@ Navigation 2 panel (left side):
     transparent - the camera does not see them, and the rover needs room to turn).
 BUILT-IN ZONES (waypoints:=zones): start -> excavation -> construction -> excavation -> ...
     (arena coordinates from go_to_zone.ZONES). Points from RViz still replace them.
+AUTOMATIC DIG + DUMP LOOP (waypoints:=dig, = real_nav / sim_nav mission:=dig, actuator ON):
+    start -> dig point 1 -> P4 -> berm -> P4 -> dig point 2 -> P4 -> berm -> P4 -> dig point 3 ...
+    * dig point: the rover turns to face the far wall, the actuator EXTENDS (bucket scoops)
+    * P4: the rover turns on the spot to FACE the berm, drives straight in (slow) until the BUCKET
+      is over the berm, the actuator RETRACTS (sand drops), then it REVERSES straight back to P4
+      (it never turns on the sand pile)
+    * every trip digs at a NEW point next to the last one, never the same one again; when all
+      are used it starts again at point 1 (digs deeper). A dig point it cannot reach is skipped.
+    Points, P4, berm, bucket reach: config/dig_mission.yaml (python3 -m rover_navigation.dig_plan
+    prints them). first_dig:=5 = start at dig point 5 (e.g. to go on after a restart).
+    RViz point lists are not used in this mode (a plain "Nav2 Goal" click still works).
 ONE plain "Nav2 Goal" click (not in waypoint mode) while the mission drives: the rover goes there
 first, the mission waits for it, then continues its list.
 
@@ -48,23 +59,29 @@ RViz: "Mission points" shows the list (numbered, the one it drives to now in yel
 Output (terminal): every step with the clock, and a summary at the end.
 """
 import math
+import os
 import signal
 import time
 
 import rclpy
+import yaml
 from action_msgs.msg import GoalStatus, GoalStatusArray
-from geometry_msgs.msg import Point, PoseStamped
+from geometry_msgs.msg import Point, PoseStamped, TwistStamped
 from nav2_msgs.action import BackUp, FollowWaypoints, NavigateToPose
+from nav_msgs.msg import Odometry
 from rclpy.action import ActionClient, ActionServer, CancelResponse, GoalResponse
 from rclpy.node import Node
-from rclpy.qos import DurabilityPolicy, QoSProfile, qos_profile_action_status_default
+from rclpy.qos import (DurabilityPolicy, QoSProfile, qos_profile_action_status_default,
+                       qos_profile_sensor_data)
 from rclpy.signals import SignalHandlerOptions
 from rclpy.task import Future
 from rclpy.time import Time
+from sensor_msgs.msg import Imu
 from std_msgs.msg import ColorRGBA, Float32, String
 from tf2_ros import Buffer, TransformListener
 from visualization_msgs.msg import Marker, MarkerArray
 
+from rover_navigation import dig_plan
 from rover_navigation.go_to_zone import ZONES
 
 ARENA = (9.0, 5.0)                    # m, inner size (x towards excavation, y)
@@ -80,6 +97,10 @@ HOW_TO = """   In RViz, Navigation 2 panel (left side):
 
 def yaw_of(q):
     return math.atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z))
+
+
+def wrap(a):
+    return math.atan2(math.sin(a), math.cos(a))
 
 
 def rgba(r, g, b, a):
@@ -106,6 +127,18 @@ class Mission(Node):
         p('back_out', True)               # wedged (can't turn): reverse 30 cm along the way in
         p('arrive_tolerance', 0.45)       # m from the point = arrived
         p('zone_radius', 0.8)             # m: point blocked (rock) -> this close is good enough
+        # ---- waypoints:=dig (automatic dig + dump loop) ----
+        p('dig_file', '')                 # '' = config/dig_mission.yaml of this package
+        p('first_dig', 1)                 # dig point to start with (1 = P1)
+        p('dig_tolerance', 0.3)           # m: closer than this to a dig point = there; else skip it
+        p('turn_speed', 1.5)              # rad/s command for turning on the spot (wheels slip:
+        p('max_turn_cmd', 2.8)            # it really turns slower); stalls -> push up to this
+        p('turn_coast', 0.2)              # s: stop the turn this early (the rover coasts)
+        p('heading_tolerance_deg', 5.0)   # facing the wall / the berm: good enough
+        p('cmd_topic', '/diff_drive_controller/cmd_vel')   # turning + berm approach (Nav2 idle)
+        p('imu_topic', '/zed/zed_node/imu/data')  # gyro: measures the turns (no delay)
+        p('look_first', True)             # before trip 1: look at P4 + berm once (camera map)
+        p('wheel_odom_topic', '/wheel/odom')   # wheel encoders: cap for the straight drives
         g = lambda n: self.get_parameter(n).value
         self.mode = str(g('waypoints')).strip().lower()
         self.run_time, self.dig_time, self.dump_time = g('run_time'), g('dig_time'), g('dump_time')
@@ -145,6 +178,35 @@ class Mission(Node):
         self.marks = self.create_publisher(
             MarkerArray, '/mission/points',
             QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+
+        # ---- waypoints:=dig ----
+        self.dig = self.mode == 'dig'
+        self.loads, self.dug_at, self.trips = 0, [], 0   # loads on the berm, dig points used
+        if self.dig:
+            cfg = dig_plan.load(g('dig_file'))
+            self.spots = dig_plan.spots(cfg, self.wall_clear)
+            self.via, self.berm, self.dump_at, self.dump_head = dig_plan.route(cfg)
+            self.drops = dig_plan.drop_spots(cfg)    # a different spot on the berm for each load
+            self.dig_head = math.radians(float(cfg['dig'].get('heading_deg', 0.0)))
+            self.reach, self.approach_v = float(cfg['bucket_reach']), float(cfg['approach_speed'])
+            self.first_dig = min(max(int(g('first_dig')), 1), len(self.spots))
+            self.dig_tol = g('dig_tolerance')
+            self.turn_v, self.max_turn, self.coast = g('turn_speed'), g('max_turn_cmd'), \
+                g('turn_coast')
+            self.head_tol = math.radians(g('heading_tolerance_deg'))
+            self.look = g('look_first')
+            self.cmd = self.create_publisher(TwistStamped, g('cmd_topic'), 10)
+            self.imu_yaw, self.imu_t = None, 0.0
+            self.h_off = None             # arena heading = gyro + h_off (learned standing still)
+            self.create_subscription(Imu, g('imu_topic'), self.on_imu, qos_profile_sensor_data)
+            self.wheel_xy, self.wheel_t = None, 0.0
+            self.create_subscription(Odometry, g('wheel_odom_topic'), self.on_wheels, 10)
+            for name, (x, y) in (('P4', self.via), ('dump stop', self.dump_at)):
+                cx, cy = self.clamp(x, y)
+                if math.hypot(cx - x, cy - y) > 0.05:
+                    raise RuntimeError(f'{name} ({x:.2f}, {y:.2f}) is closer than '
+                                       f'{self.wall_clear:.1f} m to an arena wall - change '
+                                       'dig_mission.yaml')
 
     # ---------------- helpers ----------------
     def clock(self):
@@ -202,6 +264,10 @@ class Mission(Node):
 
     # ---------------- the point list (zones / YOUR points from RViz) ----------------
     def wp_goal(self, goal):
+        if self.dig:
+            self.say('dig loop: the dig points are made automatically (dig_mission.yaml) - the '
+                     'RViz point list is not used')
+            return GoalResponse.REJECT
         if not goal.poses:
             self.say('RViz sent an EMPTY point list - click points with "Nav2 Goal" first')
             return GoalResponse.REJECT
@@ -459,10 +525,17 @@ class Mission(Node):
         Known floor only (default): while the point is on floor the camera has not seen yet, Nav2's
         path ends at the EDGE of the seen floor, facing the point; the path grows as the camera
         sees more. If Nav2 stops at such an edge ("succeeded" but not at the point), the drive is
-        simply continued; no progress -> the rover looks left / right to see more floor."""
+        simply continued; no progress -> the rover looks left / right to see more floor.
+
+        Optional in p (dig loop): 'tol' = arrived this close (default arrive_tolerance), 'radius' =
+        blocked but this close is good enough (default zone_radius), 'attempts' = give up after so
+        many tries and return 'far' (default: keep_trying / goal_attempts as always)."""
         name, gx, gy = p['name'], p['x'], p['y']          # already off the walls (clamp)
+        tol, radius = p.get('tol', self.arrive_tol), p.get('radius', self.zone_radius)
+        tries = p.get('attempts') or self.attempts
+        forever = self.keep_trying and not p.get('attempts')
         attempt, best, stuck, edge_note, wedged = 0, float('inf'), 0, 0.0, 0
-        while attempt < self.attempts or self.keep_trying:
+        while attempt < tries or forever:
             if self.interrupted():
                 return 'changed'
             if self.left() <= 0:
@@ -483,7 +556,7 @@ class Mission(Node):
             if status in (4, 'stall'):                     # SUCCEEDED / no progress for a while
                 rx, ry, ryaw = self.rover()
                 dist = math.hypot(mx - rx, my - ry)
-                if dist <= self.arrive_tol:                # there (Nav2 may still be doing
+                if dist <= tol:                            # there (Nav2 may still be doing
                     if status == 'stall':                  # its last small turn)
                         self.cancel_quietly()
                     return True
@@ -492,7 +565,7 @@ class Mission(Node):
                 else:
                     best = min(best, dist)
                     stuck = max(stuck + 1, 2) if status == 'stall' else stuck + 1
-                if dist <= self.zone_radius and stuck >= 2:
+                if dist <= radius and stuck >= 2:
                     self.say(f'   {name} is blocked - stopping {dist:.2f} m from it')
                     return True
                 if stuck == 0:
@@ -509,7 +582,7 @@ class Mission(Node):
                     self.wait(1.5)
                 elif stuck >= 4:
                     attempt += 1
-                    of = '' if self.keep_trying else f'/{self.attempts}'
+                    of = '' if forever else f'/{tries}'
                     self.say(f'   no way to {name} found on the seen floor (attempt {attempt}{of})'
                              ' - waiting, then trying again')
                     stuck = 1
@@ -518,7 +591,7 @@ class Mission(Node):
                     self.wait(2.0)
                 continue
             attempt += 1
-            of = '' if self.keep_trying else f'/{self.attempts}'
+            of = '' if forever else f'/{tries}'
             self.say(f'   could not reach {name} (attempt {attempt}{of}' +
                      (', goal rejected' if status is None else '') + '), retrying')
             wedged = 0 if moved else wedged + 1
@@ -531,7 +604,7 @@ class Mission(Node):
                          'position on the map is wrong - check RViz). It keeps trying; move it '
                          'by hand if needed')
             self.wait(3.0)
-        return False
+        return 'far' if p.get('attempts') and self.left() > 0 else False
 
     # ---------------- actuator ----------------
     def on_act_pos(self, msg):
@@ -599,6 +672,382 @@ class Mission(Node):
         pos = f'{self.act_pos * 100:.0f} %' if self.act_pos is not None else '?'
         self.say(f'{label}: actuator done ({pos}, {time.monotonic() - t0:.0f} s)')
 
+    # ---------------- dig loop: turning on the spot, straight to the berm and back ----------------
+    # (own wheel commands: Nav2 is idle then. Straight in / out is NOT left to Nav2: the growing
+    # sand pile on the berm would look like an obstacle in its map and block the last metre.)
+    def ros_now(self):
+        """Seconds on the ROS clock: the simulation's own clock with use_sim_time (it may run
+        slower than real time), else the normal clock."""
+        return self.get_clock().now().nanoseconds * 1e-9
+
+    def cmd_vel(self, v=0.0, w=0.0):
+        m = TwistStamped()
+        m.header.stamp, m.header.frame_id = self.get_clock().now().to_msg(), 'base_footprint'
+        m.twist.linear.x, m.twist.angular.z = float(v), float(w)
+        self.cmd.publish(m)
+
+    def stand(self, seconds):
+        """Wheels stopped (zero commands) for a while, ROS keeps running."""
+        end = self.ros_now() + seconds
+        while rclpy.ok() and self.ros_now() < end:
+            self.cmd_vel()
+            rclpy.spin_once(self, timeout_sec=0.05)
+
+    def odom_yaw(self):
+        """Heading in the smooth odometry frame (gyro + camera + wheels, no map jumps)."""
+        return yaw_of(self.tf_xy('odom', 'base_footprint').rotation)
+
+    def on_wheels(self, msg):
+        p = msg.pose.pose.position
+        self.wheel_xy, self.wheel_t = (p.x, p.y), time.monotonic()
+
+    def wheel_dist(self, start):
+        """Distance driven by the wheel encoders since `start` (None = no encoder data)."""
+        if start is None or self.wheel_xy is None or time.monotonic() - self.wheel_t > 1.0:
+            return None
+        return math.hypot(self.wheel_xy[0] - start[0], self.wheel_xy[1] - start[1])
+
+    def on_imu(self, msg):
+        if msg.orientation_covariance[0] >= 0.0:          # -1 = the IMU sends no orientation
+            self.imu_yaw, self.imu_t = yaw_of(msg.orientation), time.monotonic()
+
+    def tick(self, v, w, dt=0.05):
+        """Send one wheel command and let messages in for dt seconds."""
+        self.cmd_vel(v, w)
+        end = self.ros_now() + dt
+        while self.ros_now() < end:
+            rclpy.spin_once(self, timeout_sec=max(0.0, end - self.ros_now()))
+
+    def turn_yaw(self, src):
+        """Heading for measuring a turn. 'imu' = the camera's gyro (orientation, gravity-aligned):
+        it reacts at once, the map / odometry heading comes later (camera images). 'odom' = the
+        odometry heading (no gyro). None = the gyro stopped sending."""
+        if src == 'odom':
+            return self.odom_yaw()
+        if self.imu_yaw is not None and time.monotonic() - self.imu_t < 0.3:
+            return self.imu_yaw
+        return None
+
+    def turn_by(self, angle):
+        """Turn on the spot by `angle` (rad, + = left). Starts firm and pushes harder while it does
+        not move (4-wheel skid steering needs a lot of power to start turning), slows down for the
+        last 25 deg and stops early by what it is known to coast (learned from every turn).
+        -> the angle really turned (gyro, coasting included), None = it did not turn."""
+        way, left = math.copysign(1.0, angle), abs(angle)
+        src = 'imu' if self.turn_yaw('imu') is not None else 'odom'
+        last = self.turn_yaw(src)
+        t0 = told = still = self.ros_now()
+        moved = rate = 0.0
+
+        def step():
+            nonlocal src, last, moved, told
+            h = self.turn_yaw(src)
+            if h is None:                                  # gyro gone: go on with the odometry
+                src, last = 'odom', self.odom_yaw()
+                h = last
+            now = self.ros_now()
+            d, dt = way * wrap(h - last), max(now - told, 1e-3)
+            moved, last, told = moved + d, h, now
+            return d, dt, now
+
+        while left - moved > max(math.radians(1.0), self.coast * max(rate, 0.0)):
+            slow = left - moved < math.radians(25)
+            base = min(self.turn_v, 1.0) if slow else self.turn_v
+            cmd = min(self.max_turn, base + 2.0 * max(0.0, self.ros_now() - still - 0.3))
+            self.tick(0.0, way * cmd)
+            d, dt, now = step()
+            rate += min(1.0, dt / 0.15) * (d / dt - rate)
+            if rate > 0.15:
+                still = now
+            if now - still > 8.0 or now - t0 > 40.0:
+                self.stand(0.5)
+                self.say('   the rover does not turn (battery? wheels held by sand / a rock?)')
+                return None
+        at_stop, rate_stop = moved, rate
+        end = self.ros_now() + 0.8                       # stand still, keep measuring: it coasts
+        while self.ros_now() < end:
+            self.tick(0.0, 0.0)
+            step()
+        if rate_stop > 0.3:                                # learn how long it coasts
+            c = (moved - at_stop) / rate_stop
+            self.coast += 0.5 * (min(0.8, max(0.03, c)) - self.coast)
+        return way * moved
+
+    def map_heading(self):
+        """Map heading once it has caught up with a turn (it follows the camera images, later
+        than the gyro): two readings 0.4 s apart that agree, at most 3 s."""
+        end, prev = self.ros_now() + 3.0, None
+        while True:
+            self.stand(0.4)
+            h = self.rover()[2]
+            if prev is not None and (abs(wrap(h - prev)) < math.radians(1.0) or
+                                     self.ros_now() > end):
+                return h
+            prev = h
+
+    def refine_offset(self):
+        """Standing still: learn gyro -> arena heading from the map heading. The map heading is
+        right on average but can be off for a few seconds (camera map update / correction): a
+        value far from what was learned (> 15 deg) is not used."""
+        g = self.turn_yaw('imu')
+        if g is None:
+            return
+        _, _, wyaw = self.to_frame('map', 'world', 0.0, 0.0)
+        off = wrap(self.map_heading() - wyaw - g)
+        g2 = self.turn_yaw('imu')
+        if g2 is None or abs(wrap(g2 - g)) > math.radians(2.0):
+            return                                         # it moved meanwhile
+        if self.h_off is None:
+            self.h_off = off
+        elif abs(wrap(off - self.h_off)) < math.radians(15.0):
+            self.h_off = wrap(self.h_off + 0.3 * wrap(off - self.h_off))
+
+    def heading_world(self, settle=True):
+        """Arena heading (rad): gyro + learned offset, else the map heading (settle=True: stand
+        still until it has caught up - only when standing anyway; False: as it is now)."""
+        g = self.turn_yaw('imu')
+        if g is not None and self.h_off is not None:
+            return wrap(g + self.h_off)
+        _, _, wyaw = self.to_frame('map', 'world', 0.0, 0.0)
+        return wrap((self.map_heading() if settle else self.rover()[2]) - wyaw)
+
+    def face(self, world_yaw, what):
+        """Turn on the spot to face `world_yaw` (arena frame, rad) within heading_tolerance.
+        Measured with the gyro (+ the offset learned standing still), else the map heading."""
+        e = 0.0
+        for _ in range(4):
+            e = wrap(world_yaw - self.heading_world())
+            if abs(e) <= self.head_tol:
+                return True
+            self.say(f'   turning {abs(math.degrees(e)):.0f} deg '
+                     f'{"left" if e > 0 else "right"} to face {what}')
+            if self.turn_by(e) is None:
+                return False
+        return abs(e) <= 2 * self.head_tol
+
+    def straight(self, wx, wy, reverse=False, short=0.0):
+        """Drive straight to (wx, wy) (arena metres): forwards with the front, or reverse with the
+        back pointing at it, slowly (approach_speed), steering only gently. Stops when the point is
+        reached (or passed) - or `short` m before it (berm: the bucket is then over it). Distance
+        is counted along the line from where it starts; steering uses the gyro (the map heading
+        comes later). False = it did not move / took far too long."""
+        mx, my, wyaw = self.to_frame('map', 'world', wx, wy)
+        rx, ry, _ = self.rover()
+        dist0 = math.hypot(mx - rx, my - ry)
+        if dist0 - short <= 0.03:
+            return True
+        ux, uy = (mx - rx) / dist0, (my - ry) / dist0      # the line it drives along
+        sign = -1.0 if reverse else 1.0
+        # the wheels count too: never further than planned + 25 cm, even if the position on the
+        # map jumps (camera). Slipping wheels count MORE, so this can only stop it early.
+        w0 = self.wheel_xy if time.monotonic() - self.wheel_t < 1.0 else None
+        cap = dist0 - short + 0.25
+        t_end = self.ros_now() + (dist0 - short) / self.approach_v * 2.5 + 8.0
+        v = 0.0
+        moved_at, last_xy = self.ros_now(), (rx, ry)
+        while rclpy.ok():
+            rx, ry, _ = self.rover()
+            ryaw = wrap(self.heading_world(settle=False) + wyaw)   # map frame, from the gyro
+            dx, dy = mx - rx, my - ry
+            left = dx * ux + dy * uy - short              # still to go along the line
+            if left <= 0.03:
+                break
+            wd = self.wheel_dist(w0)
+            if wd is not None and wd > cap:
+                self.say(f'   the wheels say {wd:.2f} m already (planned {cap - 0.25:.2f} m): '
+                         'stopping here - the position on the map may have jumped')
+                break
+            if math.hypot(dx, dy) > short + 0.3:          # aim at the point; the last 30 cm: hold
+                aim = math.atan2(dy, dx) + (math.pi if reverse else 0.0)
+            else:
+                aim = math.atan2(uy, ux) + (math.pi if reverse else 0.0)
+            w = max(-0.5, min(0.5, 1.2 * wrap(aim - ryaw)))
+            v = min(v + 0.3 * 0.05, self.approach_v, max(0.05, 0.8 * left))
+            self.tick(sign * v, w)
+            now = self.ros_now()
+            if math.hypot(rx - last_xy[0], ry - last_xy[1]) > 0.05:
+                moved_at, last_xy = now, (rx, ry)
+            if now - moved_at > 6.0 or now > t_end:
+                self.stand(0.5)
+                self.say('   the rover does not get there (stuck in the sand? battery?) - going on')
+                return False
+        self.stand(0.5)
+        return True
+
+    # ---------------- dig loop ----------------
+    def show_dig(self, current=None):
+        """RViz "Mission points": dig points (grey = dug, yellow = next, blue = still to do), P4
+        and the berm (orange), the way berm <-> P4 <-> dig point."""
+        arr, mid = MarkerArray(), 0
+        clear = Marker()
+        clear.action = Marker.DELETEALL
+        arr.markers.append(clear)
+
+        def mark(x, y, size, color, label=None, z=0.02):
+            nonlocal mid
+            d = Marker()
+            d.header.frame_id, d.ns, d.id, d.type = 'world', 'points', mid, Marker.CYLINDER
+            d.pose.position.x, d.pose.position.y, d.pose.position.z = x, y, z
+            d.pose.orientation.w, d.scale.x, d.scale.y, d.scale.z = 1.0, size, size, 0.04
+            d.color = color
+            arr.markers.append(d)
+            mid += 1
+            if label:
+                t = Marker()
+                t.header.frame_id, t.ns, t.id, t.type = 'world', 'labels', mid, \
+                    Marker.TEXT_VIEW_FACING
+                t.pose.position.x, t.pose.position.y, t.pose.position.z = x, y, 0.45
+                t.pose.orientation.w, t.scale.z, t.text = 1.0, 0.25, label
+                t.color = rgba(1.0, 1.0, 1.0, 1.0)
+                arr.markers.append(t)
+                mid += 1
+        done = set(self.dug_at)
+        for i, (x, y) in enumerate(self.spots):
+            on = i == current
+            color = rgba(1.0, 0.85, 0.0, 0.9) if on else rgba(0.5, 0.5, 0.5, 0.6) if i in done \
+                else rgba(0.2, 0.7, 1.0, 0.5)
+            mark(x, y, 0.3 if on else 0.2, color, str(i + 1))
+        mark(*self.via, 0.35, rgba(1.0, 0.5, 0.1, 0.8), 'P4')
+        mark(*self.berm, 0.5, rgba(1.0, 0.5, 0.1, 0.3), 'BERM', z=0.01)
+        nxt = self.loads % len(self.drops)
+        for j, d in enumerate(self.drops):                # drop spots: the next one brighter
+            mark(d['x'], d['y'], 0.12, rgba(1.0, 0.5, 0.1, 1.0 if j == nxt else 0.45), z=0.03)
+        if current is not None:
+            route = Marker()
+            route.header.frame_id, route.ns, route.id, route.type = 'world', 'route', mid, \
+                Marker.LINE_STRIP
+            route.pose.orientation.w, route.scale.x = 1.0, 0.03
+            route.color = rgba(0.2, 0.7, 1.0, 0.8)
+            d = self.drops[self.loads % len(self.drops)]
+            for x, y in (self.spots[current], self.via, (d['x'], d['y'])):
+                route.points.append(Point(x=x, y=y, z=0.03))
+            arr.markers.append(route)
+        self.marks.publish(arr)
+
+    def save_progress(self, i):
+        try:
+            os.makedirs(os.path.dirname(dig_plan.PROGRESS), exist_ok=True)
+            with open(dig_plan.PROGRESS, 'w') as f:
+                yaml.safe_dump({'last_dig_point': i + 1, 'of': len(self.spots),
+                                'time': time.strftime('%Y-%m-%d %H:%M')}, f)
+        except OSError:
+            pass
+
+    def progress_hint(self):
+        """The last run's last dig point: printed, so a restart can go on there (first_dig:=)."""
+        try:
+            with open(dig_plan.PROGRESS) as f:
+                d = yaml.safe_load(f) or {}
+            last = int(d['last_dig_point'])
+        except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError):
+            return
+        nxt = last % len(self.spots) + 1
+        self.say(f'   (the last run dug up to point {last}, {d.get("time", "?")}. To go on there '
+                 f'after a restart: first_dig:={nxt})')
+
+    def dig_trip(self, k):
+        """One trip: dig point -> dig -> P4 -> berm -> dump -> reverse to P4.
+        True = done, 'skip' = dig point not reachable, False = stop (time up)."""
+        n = len(self.spots)
+        i, again = k % n, k // n
+        x, y = self.spots[i]
+        name = f'DIG POINT {i + 1}'
+        self.show_dig(i)
+        self.say(f'TRIP {self.trips + 1}: driving to {name} of {n} ({x:.1f}, {y:.1f})' +
+                 (f' - all points used {again}x: digging deeper there' if again else ''))
+        got = self.drive({'name': name, 'x': x, 'y': y, 'yaw': None, 'act': None,
+                          'tol': self.dig_tol, 'radius': self.dig_tol, 'attempts': 2})
+        if got is not True:
+            if got == 'far':
+                self.say(f'   {name} cannot be reached - skipping it (the next one is next to it)')
+                return 'skip'
+            return False
+        self.say(f'   ARRIVED at {name}')
+        self.stand(0.5)
+        self.refine_offset()
+        self.face(self.dig_head, 'the Excavation-zone wall')
+        self.actuator('extend', self.dig_time, '   DIG')
+        self.refine_offset()                              # stood still for the whole dig
+        self.loaded = True
+        self.dug_at.append(i)
+        self.save_progress(i)
+        self.show_dig(i)
+        self.say('   to P4 (then the berm)')
+        if self.drive({'name': 'P4', 'x': self.via[0], 'y': self.via[1], 'yaw': None,
+                       'act': None}) is not True:
+            return False
+        self.stand(0.5)
+        self.refine_offset()
+        # not the same spot every time: the next drop spot on the berm (slight turn at P4)
+        n_drop = len(self.drops)
+        d = self.drops[self.loads % n_drop]
+        rx, ry, _ = self.rover()
+        wx, wy, _ = self.to_frame('world', 'map', rx, ry)
+        side = 'the berm centre' if abs(d['off']) < 0.005 else \
+            f"{abs(d['off']):.2f} m {'left' if d['off'] > 0 else 'right'} of the berm centre"
+        self.say(f'   drop spot {self.loads % n_drop + 1} of {n_drop}: {side}')
+        self.show_dig(i)
+        self.face(math.atan2(d['y'] - wy, d['x'] - wx), 'that spot')
+        self.say(f'   straight in (stops {self.reach:.2f} m before the spot: the bucket is over it)')
+        self.straight(d['x'], d['y'], short=self.reach)
+        self.actuator('retract', self.dump_time, '   DUMP')
+        self.loaded = False
+        self.loads += 1
+        self.say(f'   load {self.loads} is on the berm - reversing straight back to P4')
+        self.straight(*self.via, reverse=True)
+        return True
+
+    def look_first(self):
+        """Before the first trip: turn once to LOOK at P4 + the berm. Mapping starts only after the
+        alignment, facing the Excavation zone, so that floor (behind the rover) is not on the camera
+        map yet - and the paths use only floor the camera has seen: without this, the way back to
+        P4 can end at the edge of the seen floor somewhere else (e.g. next to a wall)."""
+        rx, ry, _ = self.rover()
+        wx, wy, _ = self.to_frame('world', 'map', rx, ry)
+        tx, ty = (self.via[0] + self.dump_at[0]) / 2, (self.via[1] + self.dump_at[1]) / 2
+        if math.hypot(tx - wx, ty - wy) < 0.5:
+            return
+        self.say('LOOKING at P4 + the berm first (so the camera map knows that floor)')
+        self.face(math.atan2(ty - wy, tx - wx), 'P4 + the berm')
+        self.stand(3.0)                                   # camera map: ~1 update per second
+
+    def loop_dig(self):
+        k = self.first_dig - 1
+        self.trips = 0
+        self.stand(1.0)
+        self.refine_offset()                              # just aligned: the map heading is exact
+        if self.h_off is None:
+            self.say('   (no gyro from the camera - turning by the map heading)')
+        if self.look:
+            self.look_first()
+        skipped = 0
+        while rclpy.ok():
+            estimate = sum(self.times) / len(self.times) if self.times else self.first_estimate
+            if self.left() < estimate:
+                self.say(f'{self.left():.0f} s left < one trip (~{estimate:.0f} s) - not '
+                         'starting another one')
+                break
+            t0 = self.clock()
+            r = self.dig_trip(k)
+            k += 1
+            if r == 'skip':
+                skipped += 1
+                if skipped >= 6:
+                    self.say('6 dig points in a row could not be reached - STOPPING (is the rover '
+                             'where RViz shows it? rocks / walls in the way?)')
+                    break
+                continue
+            skipped = 0
+            if not r:
+                break
+            self.trips += 1
+            self.cycles += 1
+            self.times.append(self.clock() - t0)
+            left = '' if self.run_time <= 0 else f'  -  {self.left():.0f} s left'
+            self.say(f'TRIP {self.trips} DONE in {self.times[-1]:.0f} s ({self.loads} loads on '
+                     f'the berm){left}')
+        self.act.publish(String(data='stop'))
+
     # ---------------- the mission ----------------
     def stop_rover(self):
         """Ctrl+C: cancel the running drive (Nav2 stops the wheels) and stop the actuator."""
@@ -606,6 +1055,10 @@ class Mission(Node):
             fut = self.active.cancel_goal_async()
             rclpy.spin_until_future_complete(self, fut, timeout_sec=3.0)
             self.active = None
+        if self.dig:                                      # own wheel commands (turn / berm)
+            for _ in range(5):
+                self.cmd_vel()
+                rclpy.spin_once(self, timeout_sec=0.02)
         self.act.publish(String(data='stop'))
         self.end_lists()
         self.say('STOPPED by you (Ctrl+C): drive cancelled, rover stopped')
@@ -628,14 +1081,29 @@ class Mission(Node):
             print('[mission] stopped before it started', flush=True)
             return
         self.t0 = time.monotonic()
-        if self.mode == 'zones':
+        if self.dig:
+            n = len(self.spots)
+            self.say(f'DIG LOOP START - runs {limit}: dig point -> P4 -> berm -> P4 -> next dig '
+                     f'point ... ({n} dig points, starting at point {self.first_dig})')
+            x1, y1 = self.spots[self.first_dig - 1]
+            self.say(f'   dig points: from ({x1:.1f}, {y1:.1f}), {n} in all, never the same one '
+                     f'twice in a row; P4 ({self.via[0]:.2f}, {self.via[1]:.2f}), berm '
+                     f'({self.berm[0]:.2f}, {self.berm[1]:.2f}) - dig_mission.yaml')
+            self.say('   drops each load at a NEW spot on the berm, in turn (m left + / right -): '
+                     + ', '.join(f"{d['off']:+.2f}" for d in self.drops))
+            if not self.use_act:
+                self.say('   actuator OFF (actuator:=false): it only drives and waits')
+            self.progress_hint()
+            self.show_dig()
+        elif self.mode == 'zones':
             self.points = self.zone_points()
             self.say(f'MISSION START - runs {limit}: start -> excavation -> construction -> '
                      f'excavation -> ...{self.wait_text(" (", ")")}')
+            self.show_points()
         else:
             self.say(f'MISSION READY - runs {limit}. Waiting for YOUR points:')
             print(HOW_TO.format(w=self.wait_text(', ')), flush=True)
-        self.show_points()
+            self.show_points()
         if self.home:
             end = time.monotonic() + 3.0              # let rover_base connect first
             while rclpy.ok() and time.monotonic() < end and self.act.get_subscription_count() == 0:
@@ -643,8 +1111,12 @@ class Mission(Node):
             self.act.publish(String(data='home'))
             self.say('actuator HOME (fully retracting, ~52 s)')
         try:
-            self.loop()
+            self.loop_dig() if self.dig else self.loop()
         except KeyboardInterrupt:
+            # Ctrl+C in a terminal reaches the launch AND every node, so a 2nd one follows at once:
+            # ignore it until the rover is stopped and the summary is out (a few seconds)
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
             self.stop_rover()
         self.summary()
 
@@ -704,6 +1176,17 @@ class Mission(Node):
 
     def summary(self):
         print('\n================ MISSION SUMMARY ================', flush=True)
+        if self.dig:
+            print(f' loads dumped on the berm: {self.loads}', flush=True)
+            print(' dug at points: ' + (', '.join(str(i + 1) for i in self.dug_at) or '-') +
+                  ('  (the last load is still in the bucket)' if self.loaded else ''), flush=True)
+            for i, t in enumerate(self.times, 1):
+                print(f'   trip {i}: {t:5.0f} s', flush=True)
+            if self.dug_at:
+                nxt = (self.dug_at[-1] + 1) % len(self.spots) + 1
+                print(f' next run, to go on: first_dig:={nxt}', flush=True)
+            print(f' total time: {self.clock():.0f} s', flush=True)
+            return
         print(f' rounds completed (every point of a list visited): {self.cycles}', flush=True)
         for i, t in enumerate(self.times, 1):
             print(f'   round {i}: {t:5.0f} s', flush=True)
@@ -720,7 +1203,12 @@ def main():
     signal.signal(signal.SIGINT, _stop_signal)
     signal.signal(signal.SIGTERM, _stop_signal)
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)
-    node = Mission()
+    try:
+        node = Mission()
+    except (RuntimeError, ValueError, OSError, KeyError, TypeError) as e:
+        print(f'MISSION NOT STARTED: {e}', flush=True)
+        rclpy.try_shutdown()
+        return
     try:
         node.run()
     except RuntimeError as e:

@@ -45,6 +45,9 @@ def nodes(context):
     # slice of the depth camera (above the rocks) against the walls map (AMCL). RTAB-Map then only
     # builds the 3-D map on top and does not publish map->odom.
     walls = lc('wall_matching') == 'true'
+    # exact_odometry (simulation demo, sim_nav true_position:=true): the odometry is the TRUE
+    # pose - RTAB-Map only draws the map, never moves the rover (no map->odom, no place matching)
+    exact = lc('exact_odometry') == 'true'
 
     rtab_params = {
         'use_sim_time': sim,
@@ -62,7 +65,7 @@ def nodes(context):
         'subscribe_depth': False,
         'subscribe_rgb': False,
         'subscribe_rgbd': True,
-        'publish_tf': not walls,               # wall_matching: AMCL publishes map->odom
+        'publish_tf': not walls and not exact,  # wall_matching: AMCL publishes map->odom
         'wait_for_transform': 0.3,
         'database_path': os.path.expanduser(lc('database')),
         'qos_image': 1,
@@ -93,6 +96,10 @@ def nodes(context):
         'Mem/IncrementalMemory': 'false' if localization else 'true',
         'Mem/InitWMWithAllNodes': 'true' if localization else 'false',
     }
+    if exact:
+        rtab_params.update({'Kp/MaxFeatures': '-1',              # no place recognition
+                            'RGBD/ProximityBySpace': 'false',
+                            'RGBD/NeighborLinkRefining': 'false'})
 
     return ([
         Node(package='rtabmap_sync', executable='rgbd_sync', name='rgbd_sync', output='screen',
@@ -215,6 +222,9 @@ def generate_launch_description():
         DeclareLaunchArgument('localization', default_value='false'),
         DeclareLaunchArgument('wheel_odom_frame', default_value='wheel_odom',
                               description='TF frame of the wheel odometry (guess for VO)'),
+        DeclareLaunchArgument('exact_odometry', default_value='false',
+                              description='simulation demo only: the odometry is the true pose '
+                                          '(RTAB-Map only draws the map)'),
         DeclareLaunchArgument('visual_odometry', default_value='true',
                               description='false = use odometry from TF odom_frame -> base_frame '
                                           '(wheels, or the ZED camera\'s own tracking)'),

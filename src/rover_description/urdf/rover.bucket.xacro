@@ -1,0 +1,112 @@
+<?xml version="1.0"?>
+<!--
+  Digging bucket at the FRONT of the rover, like the real one (team video 28-Dec):
+  the rover stands still, the linear actuator EXTENDS -> the bucket curls UP and scoops the sand
+  in front of the rover; RETRACT -> it turns back DOWN (flat, open side forward) and the sand drops.
+
+  Simulation only (rover.urdf.xacro bucket:=true, set by rover_gazebo/sim.launch.py):
+    bucket_joint (revolute)  0 = retracted (flat, at the ground)  ..  1.6 rad = extended (curled up)
+    moved by the Gazebo JointPositionController on /bucket/cmd_pos (std_msgs/Float64, rad),
+    which the simulated actuator (rover_navigation sim_actuator) drives exactly like the real
+    actuator answers: /actuator/command -> /actuator/state + /actuator/position.
+  The bucket has NO collision shape (it never pushes the rover around) and is nearly weightless.
+  It must stay OUT OF THE SIMULATED CAMERA's VIEW, or the depth camera sees its own bucket as an
+  obstacle right in front (Gazebo's visibility flags do not reach the rgbd camera): the camera looks
+  level and sees down to 27 deg below horizontal; this bucket stays > 35 deg below it at every
+  angle (hinge low, curl 92 deg). Tilting the simulated camera down (camera_pitch) would show it.
+
+  Sizes (metres, base_link = wheel-axle height, x forward): hinge 0.32 m ahead of the wheel centre,
+  0.135 m above the ground; retracted, the bucket lip is 0.56 m ahead -> it digs / drops about
+  0.42-0.56 m in front of the wheel centre (dig_mission.yaml bucket_reach: 0.5).
+-->
+<robot xmlns:xacro="http://www.ros.org/wiki/xacro">
+
+  <xacro:property name="bucket_hinge_x" value="0.32"/>
+  <xacro:property name="bucket_hinge_z" value="0.06"/>   <!-- above base_link (axles) -->
+  <xacro:property name="bucket_width"   value="0.30"/>
+  <xacro:property name="bucket_length"  value="0.24"/>   <!-- hinge -> lip -->
+  <xacro:property name="bucket_depth"   value="0.15"/>
+  <xacro:property name="bucket_open"    value="1.6"/>    <!-- rad, fully extended (curled up) -->
+
+  <!-- fixed part: two arms from the chassis front to the hinge + the actuator tube -->
+  <link name="bucket_frame">
+    <visual>
+      <origin xyz="${bucket_hinge_x - 0.06} ${bucket_width/2 + 0.02} ${bucket_hinge_z}"/>
+      <geometry><box size="0.14 0.02 0.04"/></geometry>
+      <material name="bucket_arm"><color rgba="0.78 0.80 0.83 1"/></material>
+    </visual>
+    <visual>
+      <origin xyz="${bucket_hinge_x - 0.06} ${-bucket_width/2 - 0.02} ${bucket_hinge_z}"/>
+      <geometry><box size="0.14 0.02 0.04"/></geometry>
+      <material name="bucket_arm"/>
+    </visual>
+    <!-- the linear actuator: tube at the front, as on the real rover (kept below the camera's
+         view: the simulated camera must not see the rover's own parts) -->
+    <visual>
+      <origin xyz="${bucket_hinge_x - 0.08} 0 ${bucket_hinge_z + 0.13}"/>
+      <geometry><cylinder radius="0.022" length="0.26"/></geometry>
+      <material name="actuator_white"><color rgba="0.92 0.92 0.92 1"/></material>
+    </visual>
+  </link>
+  <joint name="bucket_frame_joint" type="fixed">
+    <parent link="base_link"/>
+    <child link="bucket_frame"/>
+    <origin xyz="0 0 0"/>
+  </joint>
+
+  <!-- the bucket: back plate at the hinge, bottom plate to the lip, two side plates; open at the
+       front and the top (at 0 rad). Turning about -y lifts the lip: curls up, mouth up. -->
+  <link name="bucket">
+    <inertial>
+      <origin xyz="${bucket_length/2} 0 ${-bucket_depth/2}"/>
+      <!-- nearly weightless on purpose: a heavy bucket at the front made the simulated skid-steer
+           rover slide sideways on every spin (0.5 m into a corner, 28-Dec test) -->
+      <mass value="0.05"/>
+      <inertia ixx="0.0005" ixy="0" ixz="0" iyy="0.0004" iyz="0" izz="0.0006"/>
+    </inertial>
+    <visual>  <!-- bottom -->
+      <origin xyz="${bucket_length/2} 0 ${-bucket_depth + 0.035}"/>
+      <geometry><box size="${bucket_length} ${bucket_width} 0.012"/></geometry>
+      <material name="bucket_black"><color rgba="0.08 0.08 0.09 1"/></material>
+    </visual>
+    <visual>  <!-- back -->
+      <origin xyz="0 0 ${-bucket_depth/2 + 0.035}"/>
+      <geometry><box size="0.012 ${bucket_width} ${bucket_depth}"/></geometry>
+      <material name="bucket_black"/>
+    </visual>
+    <visual>  <!-- left side -->
+      <origin xyz="${bucket_length/2 - 0.03} ${bucket_width/2} ${-bucket_depth/2 + 0.015}"/>
+      <geometry><box size="${bucket_length - 0.06} 0.012 ${bucket_depth - 0.04}"/></geometry>
+      <material name="bucket_black"/>
+    </visual>
+    <visual>  <!-- right side -->
+      <origin xyz="${bucket_length/2 - 0.03} ${-bucket_width/2} ${-bucket_depth/2 + 0.015}"/>
+      <geometry><box size="${bucket_length - 0.06} 0.012 ${bucket_depth - 0.04}"/></geometry>
+      <material name="bucket_black"/>
+    </visual>
+  </link>
+  <joint name="bucket_joint" type="revolute">
+    <parent link="bucket_frame"/>
+    <child link="bucket"/>
+    <origin xyz="${bucket_hinge_x} 0 ${bucket_hinge_z}"/>
+    <axis xyz="0 -1 0"/>
+    <limit lower="0" upper="${bucket_open}" effort="200" velocity="2.0"/>
+    <dynamics damping="0.05"/>
+  </joint>
+
+  <gazebo>
+    <plugin filename="gz-sim-joint-position-controller-system"
+            name="gz::sim::systems::JointPositionController">
+      <joint_name>bucket_joint</joint_name>
+      <topic>/bucket/cmd_pos</topic>
+      <!-- force (torque) control: the velocity mode does not move the joint in Gazebo Harmonic -->
+      <use_velocity_commands>false</use_velocity_commands>
+      <p_gain>2.0</p_gain>
+      <i_gain>0.0</i_gain>
+      <d_gain>0.05</d_gain>
+      <cmd_max>1.5</cmd_max>
+      <cmd_min>-1.5</cmd_min>
+    </plugin>
+  </gazebo>
+
+</robot>

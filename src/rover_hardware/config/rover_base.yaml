@@ -10,6 +10,7 @@ rover_base:
     # encoder distance x distance_scale = real distance. You normally do NOT set this: real_nav
     # starts wheel_scale, which compares the encoder distance with the ZED camera's while the
     # rover drives straight, corrects it live and saves it (~/rover_maps/wheel_scale.yaml).
+    # BEST: measure it with a TAPE (real_nav running):  ros2 run rover_navigation calibrate_distance
     distance_scale: 1.0
     # ---- CALIBRATION (real rover on the floor) - see HARDWARE_GUIDE.md STEP 8 ----
     # Real rover drives LESS far than RViz shows -> make wheel_radius SMALLER:

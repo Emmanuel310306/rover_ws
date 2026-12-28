@@ -36,7 +36,8 @@ def generate_launch_description():
     controllers = PythonExpression(["'", os.path.join(desc_pkg, 'config', ''), "' + ('controllers_vslam.yaml' if '",
                                     LaunchConfiguration('slam'), "' == 'true' else 'controllers.yaml')"])
     robot_description = ParameterValue(
-        Command(['xacro ', xacro_file, ' controllers_file:=', controllers]), value_type=str)
+        Command(['xacro ', xacro_file, ' controllers_file:=', controllers, ' bucket:=true']),
+        value_type=str)
 
     # Let Gazebo find package://rover_description/... meshes and model://arena
     set_res_path = [
@@ -108,6 +109,13 @@ def generate_launch_description():
                            parameters=[enc_cfg, {'use_sim_time': True}],
                            condition=UnlessCondition(slam))
 
+    # the linear actuator + digging bucket at the front (rover.bucket.xacro): answers
+    # /actuator/command like the real Arduino and moves the bucket (extend = curls up, scoops)
+    sim_actuator = Node(package='rover_gazebo', executable='sim_actuator.py', output='screen',
+                        parameters=[{'use_sim_time': True,
+                                     'stroke_time': ParameterValue(
+                                         LaunchConfiguration('actuator_time'), value_type=float)}])
+
     arena_marker = Node(package='rover_gazebo', executable='arena_marker.py',
                         parameters=[{'use_sim_time': True,
                                      'tags_file': ParameterValue(LaunchConfiguration('tags_file'),
@@ -130,13 +138,16 @@ def generate_launch_description():
         DeclareLaunchArgument('map_yaw', default_value=yaw),
         DeclareLaunchArgument('tags_file', default_value='', description='show the start tags in RViz'),
         DeclareLaunchArgument('rviz', default_value='true'),
+        DeclareLaunchArgument('actuator_time', default_value='50.0',
+                              description='s for one full bucket stroke (real actuator: 50)'),
         DeclareLaunchArgument('headless', default_value='false', description='Gazebo server only (no GUI)'),
         DeclareLaunchArgument('world', default_value='arena.sdf',
                               description='world file in rover_gazebo/worlds'),
         DeclareLaunchArgument('slam', default_value='false',
                               description='true = map frame from VSLAM (used by rover_navigation)'),
         *set_res_path,
-        gazebo, rsp, bridge, spawn, world_to_odom, world_to_map, arena_marker, encoder_sim, encoder_monitor, rviz,
+        gazebo, rsp, bridge, spawn, world_to_odom, world_to_map, arena_marker, encoder_sim,
+        encoder_monitor, rviz, sim_actuator,
         # start controllers only after the robot exists in Gazebo
         RegisterEventHandler(OnProcessExit(target_action=spawn, on_exit=[jsb_spawner])),
         RegisterEventHandler(OnProcessExit(target_action=jsb_spawner, on_exit=[diff_spawner])),

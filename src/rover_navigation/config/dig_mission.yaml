@@ -1,0 +1,42 @@
+# AUTOMATIC DIG + DUMP LOOP  (real_nav / sim_nav  mission:=dig)
+#
+#   start -> dig point 1 -> P4 -> berm -> P4 -> dig point 2 -> P4 -> berm -> P4 -> dig point 3 ...
+#   until Ctrl+C. Every trip digs at a NEW point next to the last one (never the same one again);
+#   when all points are used it starts again at point 1 (digs deeper there).
+#
+# Arena metres, same frame as everywhere in this project:
+#   origin = inner arena corner at the Construction zone,
+#   x = along the 9 m side towards the Excavation zone, y = along the 5 m side towards the Starting zone.
+# Edit, save, start real_nav again - no rebuild needed (symlink install).
+#
+# "rover centre" = the middle between the 4 wheels (base_footprint): that is where the rover stops.
+# The bucket digs / drops `bucket_reach` IN FRONT of it.
+
+bucket_reach: 0.5           # m from the rover centre to where the bucket digs and drops the sand
+
+excavation_zone_x: [6.0, 9.0]   # the bucket only digs inside this (zone_margin from its edge)
+zone_margin: 0.3                # m
+
+dig:
+  first_row_x: 7.5          # rover centre x of the 1st row of dig points (bucket at 7.5 + 0.5 = 8.0)
+  top_y: 3.6                # dig point 1 (P1); the next ones go DOWN from here (towards y = 0)
+  bottom_y: 0.9             # lowest dig point (walls: the mission keeps 0.9 m off them anyway)
+  spacing: 0.4              # m between two dig points next to each other (bucket width)
+  row_step: 0.5             # row full -> next row this much closer to the middle of the arena
+  heading_deg: 0.0          # rover faces the far (Excavation-zone) wall while it digs
+
+via_point: [1.0, 2.25]      # P4: between the Starting and the Construction zone; the rover turns
+                            #     here to face the berm, and comes back here (reversing) after it
+berm: [1.0, 0.75]           # P5 = berm centre: the BUCKET drops the sand here, so the rover centre
+                            #      stops bucket_reach before it (at 1.0, 1.25 with the values above)
+berm_size: [1.25, 0.9]      # m, the berm target area around `berm` (along x, along y): sand
+                            #    dropped outside it does not count
+bucket_width: 0.30          # m, only to keep the WHOLE bucket inside the berm area
+
+# NOT THE SAME SPOT EVERY TIME: each new load is dropped at the NEXT spot of this list (then the
+# list starts again). Metres SIDEWAYS from the berm centre: + = to the rover's LEFT as it drives in
+# from P4 (towards the Excavation-zone side), - = right. The rover turns slightly at P4 to aim
+# there (0.3 m = about 11 deg). A spot that would put the bucket outside the berm area is moved in.
+dump_offsets: [0.0, 0.2, -0.2, 0.1, -0.1, 0.3, -0.3]
+
+approach_speed: 0.15        # m/s: P4 -> berm and back (straight, slow)

@@ -32,6 +32,7 @@ setup(
         'map_combiner = rover_navigation.map_combiner:main',
         'move = rover_navigation.move:main',
         'wheel_scale = rover_navigation.wheel_scale:main',
+        'calibrate_distance = rover_navigation.calibrate_distance:main',
         'drive_camera = rover_navigation.drive_camera:main',
         'align_view = rover_navigation.align_view:main',
         'speed_window = rover_navigation.speed_window:main',
@@ -39,5 +40,6 @@ setup(
         'camera_calibrate = rover_navigation.camera_calibrate:run',
         'camera_mount = rover_navigation.camera_mount_node:main',
         'arena_align = rover_navigation.arena_align:main',
+        'true_odom = rover_navigation.true_odom:main',
     ]},
 )

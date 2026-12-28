@@ -15,6 +15,12 @@ begins with it. Ignored: turning, standing still, camera jumps (re-localising) a
 The file remembers the encoder settings it was measured with; change counts_per_wheel_rev or
 wheel_radius in rover_base.yaml and it starts again from 1.0.
 
+TAPE MEASURE WINS (27-Dec): after `ros2 run rover_navigation calibrate_distance` (rover driven,
+real distance measured with a tape) the file says `measured_by: tape`. Then this node only CHECKS
+(logs encoder vs camera distance) and never changes the scale - the tape is the truth, the camera
+can be wrong too. The file may then also say `camera_distance: false` (camera distance was off by
+more than 5 %): real_nav then uses the camera only for turning, not for distance.
+
     log:  wheel_scale: encoders 3.62 m, camera 3.10 m -> encoders count 17 % too far:
           distance scale 1.000 -> 0.856 (saved)
 """
@@ -45,20 +51,43 @@ def encoder_settings(rover_base_yaml):
     return cpr, float(p.get('wheel_radius', 0.075))
 
 
-def load_scale(cpr, radius):
-    """(scale, note): the saved scale if it was measured with these encoder settings."""
+def saved_calibration(cpr, radius):
+    """The saved distance calibration if it was measured with these encoder settings:
+    {'scale', 'note', 'tape' (measured with a tape measure), 'camera_distance' (camera distance
+    is right -> fuse it)}."""
+    out = {'scale': 1.0, 'tape': False, 'camera_distance': True,
+           'note': 'not measured yet (wheel_scale measures it while driving straight; '
+                   'better: ros2 run rover_navigation calibrate_distance)'}
     if not os.path.isfile(SCALE_FILE):
-        return 1.0, 'not measured yet (wheel_scale measures it while driving straight)'
-    with open(SCALE_FILE) as f:
-        d = yaml.safe_load(f) or {}
+        return out
+    try:
+        with open(SCALE_FILE) as f:
+            d = yaml.safe_load(f) or {}
+    except (OSError, yaml.YAMLError):
+        out['note'] = 'saved file unreadable - measuring again'
+        return out
     if abs(float(d.get('counts_per_wheel_rev', 0)) - cpr) > 0.5 or \
             abs(float(d.get('wheel_radius', 0)) - radius) > 1e-4:
-        return 1.0, ('encoder settings changed since it was measured -> measuring again '
-                     'from 1.0')
+        out['note'] = 'encoder settings changed since it was measured -> measuring again from 1.0'
+        return out
     s = float(d.get('distance_scale', 1.0))
     if not 0.5 <= s <= 1.5:
-        return 1.0, 'saved value out of range - measuring again'
-    return s, f"measured against the camera on {d.get('measured', '?')}"
+        out['note'] = 'saved value out of range - measuring again'
+        return out
+    out['scale'] = s
+    if d.get('measured_by') == 'tape':
+        out['tape'] = True
+        out['camera_distance'] = bool(d.get('camera_distance', True))
+        out['note'] = f"measured with the TAPE on {d.get('measured', '?')} (calibrate_distance)"
+    else:
+        out['note'] = f"measured against the camera on {d.get('measured', '?')}"
+    return out
+
+
+def load_scale(cpr, radius):
+    """(scale, note): the saved scale if it was measured with these encoder settings."""
+    c = saved_calibration(cpr, radius)
+    return c['scale'], c['note']
 
 
 def save_scale(scale, cpr, radius, metres):
@@ -136,6 +165,14 @@ class WheelScale(Node):
     def update(self):
         w = sum(s[0] for s in self.segs)
         c = sum(s[1] for s in self.segs)
+        tape = saved_calibration(self.cpr, self.radius)
+        if tape['tape']:          # calibrate_distance measured it with a tape: only check
+            self.scale = tape['scale']
+            self.get_logger().info(
+                f'encoders {w * self.scale:.2f} m, camera {c:.2f} m (scale {self.scale:.3f} '
+                f'from the tape measure - kept; ros2 run rover_navigation calibrate_distance '
+                f'to check it)')
+            return
         new = min(1.4, max(0.6, c / w))
         pct = (1.0 / new - 1.0) * 100.0
         how = f'{abs(pct):.0f} % too ' + ('far' if pct > 0 else 'short')

@@ -32,6 +32,12 @@ OPTIONS
                          reverse)
   waypoints:=zones       mission without clicking: start -> excavation -> construction ->
                          excavation -> ... (built-in zone centres)
+  mission:=dig           AUTOMATIC DIG + DUMP LOOP (actuator ON), until Ctrl+C:
+                         dig point -> P4 -> berm -> P4 -> NEXT dig point (never the same one) ...
+                         dig: faces the far wall + EXTEND; P4: turns to face the berm, straight
+                         in, RETRACT (sand drops), reverses back to P4. With tag_align:=true =
+                         the whole competition run in one command. Points / P4 / berm / bucket
+                         reach: config/dig_mission.yaml. first_dig:=5 = start at dig point 5
   auto_calibrate:=false  do not measure the camera tilt at the start (use the saved values)
   speed window           opens by itself: 2 sliders = driving / turning speed, changed LIVE
                          (also during the mission; speed_window:=false = don't open it)
@@ -41,6 +47,10 @@ OPTIONS
   wheel_scale:=false     do not correct the encoder distance with the camera (default: the
                          encoder distance is compared with the ZED camera's while driving
                          straight and corrected live, saved in ~/rover_maps/wheel_scale.yaml)
+                         RViz distance != real distance? TAPE-MEASURE it (2nd terminal):
+                             ros2 run rover_navigation calibrate_distance
+                         (drives 4 m, you type the real distance, it fixes + saves it; the
+                         camera correction then only checks)
   odom_source:=wheel_imu rover position from wheel encoders + ZED gyroscope only
                          (default 'fused' = encoders + gyroscope + camera images)
   invert_drive:=true     forward/back AND left/right swapped? reverses the motors in software
@@ -98,7 +108,7 @@ from launch_ros.parameter_descriptions import ParameterValue
 
 from rover_navigation import stored_map
 from rover_navigation.camera_mount import MOUNT_FILE, load_mount
-from rover_navigation.wheel_scale import encoder_settings, load_scale
+from rover_navigation.wheel_scale import encoder_settings, saved_calibration
 
 Z = '/zed/zed_node/'
 MAX_SPEED = 0.74      # m/s  : wheels 94 rpm x 0.075 m radius
@@ -131,7 +141,8 @@ def setup(context):
     # ---- encoder distance scale: measured against the ZED camera (wheel_scale), saved ----
     base_yaml = os.path.join(hw, 'config', 'rover_base.yaml')
     enc_cpr, enc_r = encoder_settings(base_yaml)
-    dist_scale, scale_src = load_scale(enc_cpr, enc_r)
+    cal = saved_calibration(enc_cpr, enc_r)       # calibrate_distance (tape) / wheel_scale
+    dist_scale, scale_src = cal['scale'], cal['note']
     print(f'[real_nav] encoders: {enc_cpr:.1f} counts per wheel turn, wheel radius {enc_r:.3f} m, '
           f'distance scale {dist_scale:.3f} ({scale_src})')
     # ZED settings for the rover, written for this launch (mount pose depends on the arguments)
@@ -194,7 +205,10 @@ def setup(context):
         os.symlink(database, latest)
         print(f'[real_nav] camera map of this run (stored live): {os.path.dirname(database)}/'
               + ('  (new)' if new_map else '  (continued)'))
-    run_mission = lc('mission') == 'true'
+    dig_loop = lc('mission') == 'dig' or (lc('mission') == 'true' and lc('waypoints') == 'dig')
+    run_mission = lc('mission') == 'true' or dig_loop
+    # actuator: on for the dig loop unless actuator:=false, else only with actuator:=true
+    use_actuator = lc('actuator') == 'true' or (dig_loop and lc('actuator') != 'false')
     live_opt = lc('live_map')
     live = live_opt in ('true', 'auto', '') and not stored
 
@@ -204,8 +218,8 @@ def setup(context):
     src = lc('odom_source')
     if src not in ('fused', 'wheel_imu'):
         raise RuntimeError("odom_source must be 'fused' or 'wheel_imu'")
+    ekf_p = ekf['ekf_filter_node']['ros__parameters']
     if src == 'wheel_imu':
-        ekf_p = ekf['ekf_filter_node']['ros__parameters']
         for k in [k for k in ekf_p if k.startswith('odom1')]:
             del ekf_p[k]
     tag_align = lc('tag_align') == 'true'
@@ -213,11 +227,18 @@ def setup(context):
         # the rover turns a lot from the start: the ZED reports the pose of the CAMERA, which
         # swings around the rover centre -> let the EKF convert it (child frame + TF)
         ekf['ekf_filter_node']['ros__parameters']['odom1_pose_use_child_frame'] = True
+    cam_turn_only = src == 'fused' and not cal['camera_distance']
+    if cam_turn_only:
+        # calibrate_distance (tape measure) found the CAMERA's distance wrong: use the camera
+        # only for turning; the distance comes from the tape-calibrated wheel encoders
+        ekf_p['odom1_config'][0] = ekf_p['odom1_config'][1] = False
     ekf_file = os.path.expanduser('~/.ros/ekf_real.yaml')
     with open(ekf_file, 'w') as f:
         yaml.safe_dump(ekf, f, sort_keys=False)
     print(f'[real_nav] rover position from: '
-          + ('wheel encoders + ZED gyroscope + ZED camera images' if src == 'fused'
+          + ('wheel encoders + ZED gyroscope + ZED camera images (camera for TURNING only: its '
+             'distance was wrong in calibrate_distance)' if cam_turn_only
+             else 'wheel encoders + ZED gyroscope + ZED camera images' if src == 'fused'
              else 'wheel encoders + ZED gyroscope'))
 
     # Nav2 settings = nav2_params.yaml + real-rover overrides (config/nav2_real.yaml: fast spin turns)
@@ -292,12 +313,17 @@ def setup(context):
     mission_actions = [TimerAction(period=12.0, actions=[Node(
         package='rover_navigation', executable='mission', name='mission', output='screen',
         emulate_tty=True,
-        parameters=[{'actuator': lc('actuator') == 'true',
-                     'waypoints': lc('waypoints') or 'click',
+        parameters=[{'actuator': use_actuator,
+                     'waypoints': 'dig' if dig_loop else lc('waypoints') or 'click',
+                     'first_dig': int(lc('first_dig') or 1),
                      'run_time': float(lc('run_time') or 0.0),
                      'zone_wait': float(lc('zone_wait') or 0.0),
                      'back_out': lc('back_out') == 'true'}])])] if run_mission else []
-    if run_mission and lc('waypoints') == 'zones':
+    if dig_loop:
+        print('[real_nav] DIG LOOP starts by itself: dig point -> P4 -> berm -> P4 -> next dig '
+              'point ... (actuator ' + ('ON' if use_actuator else 'OFF') + '; Ctrl+C here stops '
+              'everything; points: config/dig_mission.yaml)')
+    elif run_mission and lc('waypoints') == 'zones':
         print('[real_nav] MISSION starts by itself: start -> excavation -> construction -> '
               'excavation -> ... (Ctrl+C here stops everything)')
     elif run_mission:
@@ -444,14 +470,18 @@ def generate_launch_description():
                               description='true = start an empty camera map, false = continue '
                                           'the map in "database"'),
         DeclareLaunchArgument('mission', default_value='false',
-                              description='true = start the zone loop automatically: start -> '
-                                          'excavation -> construction -> excavation -> ...'),
+                              description='true = start the mission (YOUR RViz points, or '
+                                          'waypoints:=zones); dig = automatic dig + dump loop '
+                                          '(dig point -> P4 -> berm -> P4 -> next dig point ...)'),
+        DeclareLaunchArgument('first_dig', default_value='1',
+                              description='mission:=dig: dig point to start with (1 = P1)'),
         DeclareLaunchArgument('waypoints', default_value='click',
                               description='mission: click = loop YOUR points from RViz (Waypoint '
                                           'mode -> Nav2 Goal clicks -> Start Waypoint Following); '
                                           'zones = built-in excavation <-> construction loop'),
-        DeclareLaunchArgument('actuator', default_value='false',
-                              description='mission: true = dig / dump with the linear actuator'),
+        DeclareLaunchArgument('actuator', default_value='',
+                              description='mission: true = dig / dump with the linear actuator '
+                                          '(empty = only with mission:=dig; false = never)'),
         DeclareLaunchArgument('run_time', default_value='0',
                               description='mission: seconds, 0 = until Ctrl+C'),
         DeclareLaunchArgument('zone_wait', default_value='0',

@@ -2,11 +2,15 @@
 
 Autonomous excavation rover: placed **anywhere in the Starting zone, facing any way**, it finds itself with
 the **ArUco tags on the walls**, turns to face the Excavation zone ([how](#start-alignment-with-aruco-tags)) and
-repeats **Excavation zone → actuator EXTEND (dig) → Construction zone → actuator RETRACT (dump)**
-until the operator stops it (Ctrl+C after the 10-minute run).
+repeats **dig point → actuator EXTEND (dig) → P4 → berm → actuator RETRACT (dump) → P4 → NEXT dig point**
+(a new point next to the last one every trip) until the operator stops it (Ctrl+C after the 10-minute run).
+One command: `ros2 launch rover_navigation real_nav.launch.py tag_align:=true mission:=dig`
+([COMMANDS.md 1e](COMMANDS.md)).
 Localization and obstacle avoidance use a **stereo depth camera (Stereolabs ZED 2)**:
 camera VSLAM (RTAB-Map) + Nav2, rocks detected live as decaying 3-D voxels (STVL),
 transparent arena walls taken from a fixed walls map.
+
+## New to the project? -> [TEAM COURSE: from "what is ROS?" to SLAM + Nav2 + the depth camera](tutorial/README.md)
 
 ## New laptop? -> [INSTALL.md](INSTALL.md)  ·  all commands -> [COMMANDS.md](COMMANDS.md)  ·  every library + version -> [LIBRARIES.md](LIBRARIES.md)
 One script installs everything (ROS 2 Jazzy, Nav2, RTAB-Map, NVIDIA/CUDA, ZED SDK + wrapper, Arduino IDE).
@@ -16,8 +20,9 @@ git clone https://github.com/Emmanuel310306/rover_ws.git ~/rover_ws && cd ~/rove
 ```
 
 ## ALL run commands -> [COMMANDS.md](COMMANDS.md)
-The 4 main commands (each SEPARATE, one at a time; every new terminal first `source ~/rover_ws/rover_env.sh`):
+The main commands (each SEPARATE, one at a time; every new terminal first `source ~/rover_ws/rover_env.sh`):
 ```bash
+ros2 launch rover_navigation real_nav.launch.py tag_align:=true mission:=dig   # FULL AUTOMATIC RUN: align, dig -> berm -> dig ...
 ros2 launch rover_navigation real_nav.launch.py mission:=true   # navigation: loops YOUR points clicked in RViz
 #   + tag_align:=true  = COMPETITION START: find the wall tags, face the Excavation zone, then navigate
 ros2 run rover_navigation actuator extend                       # actuator OUT by itself (~52 s)

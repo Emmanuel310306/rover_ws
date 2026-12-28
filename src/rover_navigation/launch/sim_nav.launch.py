@@ -12,6 +12,12 @@ EVERYTHING for camera navigation in SIMULATION, one command:
 START ANYWHERE (as in the competition: position and direction chosen by the judges):
         ros2 launch rover_navigation sim_nav.launch.py tag_align:=true x:=0.8 y:=3.7 yaw:=2.5
 
+AUTOMATIC DIG + DUMP LOOP (dig point -> P4 -> berm -> P4 -> next dig point ..., see mission.py;
+the simulated bucket curls up / turns down like the real one, one stroke = dig_time, default 50 s):
+        ros2 launch rover_navigation sim_nav.launch.py mission:=dig dig_time:=5
+  + true_position:=true = DEMO: position straight from Gazebo (the simulated camera odometry gets
+    lost after a few trips in the plain arena) - to watch the dig loop for many trips
+
 STORED MAP: map once (drive around), Ctrl+C, save it, then navigate on it:
         ros2 run rover_navigation save_map sim_map --db ~/.ros/rover_vslam.db
         ros2 launch rover_navigation sim_nav.launch.py stored_map:=sim_map
@@ -46,6 +52,20 @@ def stored_or_normal(context):
              'grid_3d': 'true'}            # coloured 3-D camera map on /cloud_map (kept, not fading)
     navargs = {'use_sim_time': 'true', 'map': lc('map')}
     extra = []
+    # true_position:=true = DEMO: the rover's position is Gazebo's TRUE pose (true_odom), the camera
+    # odometry is off and RTAB-Map only draws the map -> it never gets lost (watch many trips)
+    demo = lc('true_position') == 'true'
+    demo_nodes = []
+    if demo:
+        vslam.update({'visual_odometry': 'false', 'exact_odometry': 'true'})
+        demo_nodes = [
+            Node(package='rover_navigation', executable='true_odom', name='true_odom',
+                 output='screen', parameters=[{'use_sim_time': True}]),
+            Node(package='tf2_ros', executable='static_transform_publisher', name='map_to_odom_demo',
+                 arguments=['--frame-id', 'map', '--child-frame-id', 'odom'],
+                 parameters=[{'use_sim_time': True}])]
+        print('[sim_nav] DEMO (true_position:=true): rover position = Gazebo\'s TRUE position, no '
+              'camera odometry - for watching the mission; the real rover has no such thing')
     with open(os.path.join(nav, 'config', 'nav2_params.yaml')) as f:
         params = yaml.safe_load(f)
     if lc('stored_map'):
@@ -78,13 +98,26 @@ def stored_or_normal(context):
     with open(pf, 'w') as f:
         yaml.safe_dump(params, f, sort_keys=False)
     navargs['params_file'] = pf
+    dig_loop = lc('mission') == 'dig' or (lc('mission') == 'true' and lc('waypoints') == 'dig')
+    dig_time = float(lc('dig_time') or 52.0)
     mission = [TimerAction(period=20.0, actions=[Node(
         package='rover_navigation', executable='mission', name='mission', output='screen',
         emulate_tty=True, parameters=[{'use_sim_time': True,
-                                       'waypoints': lc('waypoints') or 'click',
+                                       'waypoints': 'dig' if dig_loop else lc('waypoints') or 'click',
+                                       # simulated actuator + bucket (actuator:=false = drive only)
+                                       'actuator': dig_loop and lc('actuator') != 'false',
+                                       'home_at_start': False,
+                                       'dig_time': dig_time, 'dump_time': dig_time,
+                                       'first_dig': int(lc('first_dig') or 1),
+                                       # the simulated wheels do not slip: turn as fast as
+                                       # the real rover really does (its 1.5 command ~ 0.7 rad/s)
+                                       # - faster spins lose the camera odometry here
+                                       'turn_speed': 0.7, 'max_turn_cmd': 1.0,
+                                       'imu_topic': '/stereo/imu',
+                                       'wheel_odom_topic': '/diff_drive_controller/odom',
                                        'run_time': float(lc('run_time') or 0.0),
                                        'zone_wait': float(lc('zone_wait') or 0.0)}])])] \
-        if lc('mission') == 'true' else []
+        if lc('mission') == 'true' or dig_loop else []
     speed_win = [Node(package='rover_navigation', executable='speed_window', output='log',
                       parameters=[{'use_sim_time': True}])] if lc('speed_window') == 'true' else []
     if lc('tag_align') == 'true':
@@ -99,7 +132,7 @@ def stored_or_normal(context):
                          'camera_info_topic': '/stereo/left/camera_info',
                          'odom_topic': '/odom', 'odom_tf_frame': 'odom', 'imu_topic': '/stereo/imu',
                          'wheel_odom_topic': '/diff_drive_controller/odom',
-                         'reset_odom_service': '/rgbd_odometry/reset_odom_to_pose'}])
+                         'reset_odom_service': '' if demo else '/rgbd_odometry/reset_odom_to_pose'}])
         started = []
 
         def on_align(event):
@@ -113,12 +146,12 @@ def stored_or_normal(context):
                      parameters=[{'use_sim_time': True, 'image_topic': '/stereo/left/image_raw',
                                   'tags_file': os.path.join(nav, 'config', 'start_tags.yaml')}])] \
             if lc('camera_window') == 'true' else []
-        return speed_win + view + [
+        return demo_nodes + speed_win + view + [
             TimerAction(period=8.0, actions=[inc('vslam.launch.py', dict(vslam, stage='odom'))]),
             TimerAction(period=10.0, actions=[align]),
             RegisterEventHandler(OnProcessIO(target_action=align, on_stdout=on_align,
                                              on_stderr=on_align))]
-    return speed_win + [TimerAction(period=8.0, actions=[inc('vslam.launch.py', vslam)]),
+    return demo_nodes + speed_win + [TimerAction(period=8.0, actions=[inc('vslam.launch.py', vslam)]),
             TimerAction(period=12.0, actions=[inc('navigation.launch.py', navargs)] + extra)] + mission
 
 
@@ -137,7 +170,19 @@ def generate_launch_description():
         DeclareLaunchArgument('new_map', default_value='true'),
         DeclareLaunchArgument('mission', default_value='false',
                               description='true = start the mission (loops YOUR points from '
-                                          'RViz, or the zones with waypoints:=zones)'),
+                                          'RViz, or the zones with waypoints:=zones); dig = '
+                                          'automatic dig + dump loop'),
+        DeclareLaunchArgument('actuator', default_value='',
+                              description='mission:=dig: false = do not dig / dump (the bucket stays '
+                                          'down, the rover only drives the loop)'),
+        DeclareLaunchArgument('true_position', default_value='false',
+                              description='DEMO: rover position = Gazebo\'s true pose (camera odometry '
+                                          'off, never lost) - to watch the mission for many trips'),
+        DeclareLaunchArgument('dig_time', default_value='50',
+                              description='s for one bucket stroke of the simulated actuator '
+                                          '(dig = curl up, dump = turn down; real rover: 50)'),
+        DeclareLaunchArgument('first_dig', default_value='1',
+                              description='mission:=dig: dig point to start with'),
         DeclareLaunchArgument('waypoints', default_value='click',
                               description='mission: click = YOUR points from RViz (Waypoint mode '
                                           '-> Nav2 Goal clicks -> Start Waypoint Following); '
@@ -178,6 +223,8 @@ def generate_launch_description():
         # 1. Gazebo + rover + controllers (map frame from VSLAM)
         inc(gz, 'sim.launch.py', {'slam': 'true', 'rviz': 'false',
                                   'world': LaunchConfiguration('world'),
+                                  # the simulated actuator: one bucket stroke takes dig_time
+                                  'actuator_time': LaunchConfiguration('dig_time'),
                                   'x': LaunchConfiguration('x'), 'y': LaunchConfiguration('y'),
                                   'yaw': LaunchConfiguration('yaw'),
                                   # tag_align: the map frame is fixed in the arena

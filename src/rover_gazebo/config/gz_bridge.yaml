@@ -39,6 +39,13 @@
   gz_type_name: "gz.msgs.IMU"
   direction: GZ_TO_ROS
 
+# ---- Digging bucket (rover.bucket.xacro): angle command from the simulated actuator ----
+- ros_topic_name: "/bucket/cmd_pos"
+  gz_topic_name: "/bucket/cmd_pos"
+  ros_type_name: "std_msgs/msg/Float64"
+  gz_type_name: "gz.msgs.Double"
+  direction: ROS_TO_GZ
+
 # ---- Ground truth (simulation only, for checking encoders/odometry) ----
 - ros_topic_name: "/ground_truth/odom"
   gz_topic_name: "/model/rover/ground_truth"

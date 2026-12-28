@@ -16,6 +16,7 @@ Stop anything: **Ctrl+C** in its terminal (wheels and actuator stop).
 
 | what | command |
 |---|---|
+| **FULL AUTOMATIC RUN**: align with the tags, then dig -> berm -> dig ... until Ctrl+C (1e) | `ros2 launch rover_navigation real_nav.launch.py tag_align:=true mission:=dig` |
 | **Navigation**: rover drives YOUR points clicked in RViz, in a loop | `ros2 launch rover_navigation real_nav.launch.py mission:=true` |
 | **Actuator OUT** (extend, by itself, ~52 s) | `ros2 run rover_navigation actuator extend` |
 | **Actuator IN** (retract, by itself, ~52 s) | `ros2 run rover_navigation actuator retract` |
@@ -147,6 +148,51 @@ where the end wall and the side wall of the Starting zone meet:
 * 2 tags in view are best; 1 tag also works.
 * Leave `tag_align` out = as before: YOU put the rover in the centre, facing the Excavation zone.
 
+### 1e. FULL AUTOMATIC RUN: align, then dig + dump in a loop until Ctrl+C
+```bash
+ros2 launch rover_navigation real_nav.launch.py tag_align:=true mission:=dig
+```
+Rover anywhere in the Starting zone, facing any way, actuator anywhere. Keep everybody 1 m away.
+
+1. **Align** (1d): it turns on the spot by itself until it faces the Excavation zone -> `ARENA ALIGNED`.
+   Meanwhile the actuator goes fully IN (homing, ~52 s).
+2. **To dig point 1** in the Excavation zone (around rocks / craters), turns to face the far wall.
+3. **DIG**: actuator EXTENDS (~52 s) - the bucket scoops the sand in front of the rover.
+4. **To P4** (between the Starting and the Construction zone), turns on the spot to **face the berm**.
+5. **Straight in, slowly**, until the BUCKET is over the berm - every load at a **NEW spot** on the
+   berm (a slight turn at P4: centre, 20 cm left, 20 cm right, 10 cm left, 10 cm right, 30 cm left,
+   30 cm right, then again), always with the whole bucket inside the berm area.
+6. **DUMP**: actuator RETRACTS (~52 s) - the sand drops on the berm.
+7. **Reverses straight back to P4** (never turns on the sand pile), then to the **NEXT** dig point:
+   back to 2 with dig point 2, 3, 4 ... - never the same point twice in a row.
+
+Stop: **Ctrl+C** (wheels + actuator stop; the summary shows the loads and the dig points used).
+Turns are measured with the ZED gyro; the straight drive into the berm and back is also counted by
+the wheel encoders - never more than planned + 25 cm, even if the position on the map jumps.
+
+**The dig points** (where the rover CENTRE stops; the bucket digs 0.5 m in front of it), 28 in all:
+
+| | rover centre x | dig points (y, 40 cm apart) |
+|---|---|---|
+| row 1 | 7.5 m | 1 = 3.6, 2 = 3.2, ... 7 = 1.2 (going DOWN, towards the Construction side) |
+| row 2 | 7.0 m | 8 = 1.2 ... 14 = 3.6 (going back UP, so each point is next to the last) |
+| row 3, 4 | 6.5 m, 6.0 m | the same |
+
+All 28 used -> it starts again at point 1 (digs deeper there). A dig point it cannot reach is
+skipped. **P4** = (1.0, 2.25), **berm** = (1.0, 0.75).
+Change them in `src/rover_navigation/config/dig_mission.yaml` (spacing, rows, P4, berm, bucket
+reach, `dump_offsets` = the drop spots on the berm) - save, start again, no rebuild.
+See the points + drop spots: `python3 -m rover_navigation.dig_plan`.
+RViz "Mission points": grey = dug, yellow = the next one, blue = still to do, orange = P4 / berm
+(small orange dots = the drop spots, the bright one is the next).
+
+```bash
+ros2 launch rover_navigation real_nav.launch.py tag_align:=true mission:=dig first_dig:=9   # restart: go on at dig point 9
+ros2 launch rover_navigation real_nav.launch.py mission:=dig                    # rover put in the start centre by hand, facing the Excavation zone
+ros2 launch rover_navigation real_nav.launch.py tag_align:=true mission:=dig actuator:=false   # drive the whole loop without the actuator (test)
+ros2 launch rover_navigation real_nav.launch.py tag_align:=true mission:=dig run_time:=900      # stop after 15 min (no new trip if it would not finish)
+```
+
 ---------------------------------------------------------------------------------------------------
 ## 2. More real-rover commands
 
@@ -160,9 +206,10 @@ All real_nav options (`name:=value`):
 
 | option | default | meaning |
 |---|---|---|
-| `mission` | false | true = start the mission (see 1a) |
+| `mission` | false | true = start the mission (see 1a); **dig = automatic dig + dump loop (1e)** |
+| `first_dig` | 1 | `mission:=dig`: dig point to start with (to go on after a restart) |
 | `waypoints` | click | click = your RViz points; zones = excavation <-> construction |
-| `actuator` | false | true = dig at one point / dump at the next |
+| `actuator` | (empty) | true = dig at one point / dump at the next; empty = only with `mission:=dig`; false = never |
 | `zone_wait` | 0 | seconds it stops at each point |
 | `run_time` | 0 | mission seconds (0 = until Ctrl+C) |
 | `speed`, `turn_speed` | 0.25, 2.8 | m/s, rad/s at the start |
@@ -176,7 +223,7 @@ All real_nav options (`name:=value`):
 | `start_x`, `start_y`, `start_yaw` | 1.0, 4.0, 0.0 | start position in the arena (start zone centre, facing +x) |
 | `tag_align` | false | true = rover placed anywhere in the Starting zone: finds the wall tags, turns to the Excavation zone (see 1d) |
 | `odom_source` | fused | fused = encoders + ZED; wheel_imu = encoders + ZED gyro only |
-| `wheel_scale` | true | correct encoder distance with the camera |
+| `wheel_scale` | true | correct encoder distance with the camera (only checks after `calibrate_distance`) |
 | `back_out` | true | wedged at a wall -> reverse 30 cm |
 | `invert_drive` | (empty) | true = directions swapped (normally set in rover_base.yaml) |
 | `cam_x` `cam_y` `cam_z` `cam_pitch` `cam_roll` | (empty) | camera mount by hand (normally measured) |
@@ -191,6 +238,20 @@ ros2 run rover_navigation mission                  # the mission, if real_nav wa
 ros2 run rover_navigation drive_camera             # the manual window (NOT while the mission runs)
 ros2 run rover_navigation actuator extend          # actuator (NOT while mission actuator:=true runs)
 ```
+
+### RViz distance is not the REAL distance? -> tape-measure calibration
+real_nav running WITHOUT `mission:=true`, rover on the arena floor with 5 m of empty floor in front,
+tape measure ready. 2nd terminal:
+```bash
+ros2 run rover_navigation calibrate_distance
+```
+It drives 4 m straight by itself, then you measure the real distance with the tape and type it in.
+It shows what RViz / wheels / camera said and **fixes it** (applied now + saved in
+`~/rover_maps/wheel_scale.yaml`, real_nav starts with it every time). Check it, driving back:
+```bash
+ros2 run rover_navigation calibrate_distance -4
+```
+Done when it says **"RViz is RIGHT"**. (`calibrate_distance 6` = 6 m, more accurate.)
 
 ### Maps
 ```bash
@@ -249,9 +310,18 @@ Encoder counts for one wheel turn -> `counts_per_wheel_rev` in
 
 ---------------------------------------------------------------------------------------------------
 ## 4. Simulation (no rover needed)
+First `source ~/rover_ws/rover_env.sh` (NOT install/setup.bash: your ~/.bashrc has hotspot DDS
+settings, with them the rover never appears in Gazebo). Only ONE simulation at a time (two = everything
+4x slower). `true_position:=true` = demo: the simulated camera odometry gets lost after a few trips in the
+plain simulated arena (Gazebo and RViz then disagree); with it the position comes straight from Gazebo.
+The simulated rover has the DIGGING BUCKET at the front, like the real one: `extend` curls it UP
+(scoops), `retract` turns it back DOWN (sand drops). `dig_time:=10` = one stroke takes 10 s (real: 50).
+`ros2 run rover_navigation actuator extend` / `retract` also work in the simulation.
 ```bash
 ros2 launch rover_navigation sim_nav.launch.py                   # Gazebo + camera map + Nav2 + RViz
 ros2 launch rover_navigation sim_nav.launch.py mission:=true     # + the mission (your RViz points, as 1a)
+ros2 launch rover_navigation sim_nav.launch.py mission:=dig dig_time:=10  # automatic dig + dump loop (1e), bucket stroke 10 s
+ros2 launch rover_navigation sim_nav.launch.py tag_align:=true x:=0.8 y:=3.7 yaw:=2.5 mission:=dig dig_time:=10 true_position:=true   # WATCH the whole loop: DEMO, position from Gazebo (never lost)
 ros2 launch rover_navigation sim_nav.launch.py mission:=true waypoints:=zones
 ros2 launch rover_navigation sim_nav.launch.py world:=arena_test_rocks.sdf   # extra rocks
 ros2 launch rover_navigation sim_nav.launch.py headless:=true    # no Gazebo window (lighter)
@@ -317,3 +387,4 @@ Only the last map (~0.6 GB) instead of all: copy `~/rover_maps/runs/run_20261224
 | `no camera picture` / `picture is SCRAMBLED` | push the ZED plug fully in, other USB 3 port, no hub, other cable |
 | alignment went wrong - why? | pictures + turning log of the last run: `~/.ros/arena_align/` |
 | rover spins too much at turns | lower the turning speed in the speed window (e.g. 1.5) |
+| RViz shows it drove further / less than it really did | `ros2 run rover_navigation calibrate_distance` (section 2) |

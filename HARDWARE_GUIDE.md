@@ -295,6 +295,27 @@ ros2 run rover_hardware odom_check
 3. Put that number in `rover_base.yaml`: `counts_per_wheel_rev: <number>`
    (0 = the old 48 x 52.1 = 2500.8). The camera-measured correction below then starts again.
 
+### BEST: tape-measure calibration with real_nav (27-Dec) - RViz distance = real distance
+RViz showed the rover drove 9 m, the real rover drove less: the RViz position mixes the wheel
+encoders (datasheet counts, slip on sand) with the camera. Fix it with a tape measure:
+1. Terminal 1: `ros2 launch rover_navigation real_nav.launch.py` (NO `mission:=true`), wait for READY.
+2. Rover on the arena floor, 5 m of empty floor in front. Terminal 2:
+   ```bash
+   ros2 run rover_navigation calibrate_distance
+   ```
+3. Stick a tape mark under one point of the rover (e.g. centre of the front-left wheel), press Enter:
+   it drives 4 m straight by itself and stops. Mark the same point again, measure mark to mark,
+   type it (e.g. `3.42`).
+4. It prints RViz / wheel encoders / camera vs the real distance, e.g.
+   `wheel encoders 4.77 m  real 4.05 m  +17.6 %`, and fixes it:
+   * wheels -> `distance_scale` changed NOW in rover_base + saved in `~/rover_maps/wheel_scale.yaml`
+     (real_nav starts with it; `wheel_scale` below then only checks - the tape wins)
+   * camera more than 5 % off too -> real_nav uses the camera only for TURNING from its next start
+     (it says "Restart real_nav")
+5. Check: `ros2 run rover_navigation calibrate_distance -4` (drives back). Done at "RViz is RIGHT".
+Other laptop: `cp ~/rover_maps/wheel_scale.yaml ~/rover_ws/calibration/` and commit it -
+`install.sh` puts it in place on the new laptop. Delete `~/rover_maps/wheel_scale.yaml` to start again.
+
 ### Automatic: the CAMERA corrects the distance (real_nav, 23-Dec)
 In RViz the rover reached the end of the arena while the real rover stopped before it: the
 encoders said it had driven further than it really had (slip on sand, counts not exact). Now

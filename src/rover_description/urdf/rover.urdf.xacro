@@ -20,6 +20,8 @@
   <!-- twin:=true (digital twin only): Gazebo moves the rover body exactly like the real rover's
        odometry (same motion RViz shows), instead of guessing it from wheel skid physics. -->
   <xacro:arg name="twin" default="false"/>
+  <!-- bucket:=true (simulation): the digging bucket at the front, moved by the simulated actuator -->
+  <xacro:arg name="bucket" default="false"/>
 
   <!-- ===================== Parameters ===================== -->
   <xacro:property name="PI" value="3.14159265359"/>
@@ -127,6 +129,11 @@
 
   <!-- ===================== Stereo camera sensors (left/right) ===================== -->
   <xacro:include filename="$(find rover_description)/urdf/rover.stereo_camera.xacro"/>
+
+  <!-- ===================== Digging bucket (simulation) ===================== -->
+  <xacro:if value="$(arg bucket)">
+    <xacro:include filename="$(find rover_description)/urdf/rover.bucket.xacro"/>
+  </xacro:if>
 
   <!-- ===================== ros2_control + Gazebo ===================== -->
   <xacro:include filename="$(find rover_description)/urdf/rover.ros2_control.xacro"/>
