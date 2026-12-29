@@ -1,7 +1,13 @@
-# encoder distance x distance_scale = real distance (camera-measured by wheel_scale).
-# Delete this file to measure again from 1.0.
-distance_scale: 1.0438
+# encoder distance x distance_scale = real distance.
+# measured_by tape = calibrate_distance (tape measure): real_nav uses it as is,
+# the automatic camera correction (wheel_scale) then only checks.
+# camera_distance false = real_nav uses the camera only for turning.
+# Delete this file to start again from 1.0.
+distance_scale: 1.104
 counts_per_wheel_rev: 2500.8
 wheel_radius: 0.075
-measured_over_m: 4.2
-measured: 2026-12-27 15:47
+measured_over_m: 7.56
+measured: 2026-12-27 15:21
+measured_by: tape
+camera_distance: false
+camera_error_pct: -5.3

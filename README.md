@@ -13,11 +13,12 @@ transparent arena walls taken from a fixed walls map.
 ## New to the project? -> [TEAM COURSE: from "what is ROS?" to SLAM + Nav2 + the depth camera](tutorial/README.md)
 
 ## New laptop? -> [INSTALL.md](INSTALL.md)  ·  all commands -> [COMMANDS.md](COMMANDS.md)  ·  every library + version -> [LIBRARIES.md](LIBRARIES.md)
-One script installs everything (ROS 2 Jazzy, Nav2, RTAB-Map, NVIDIA/CUDA, ZED SDK + wrapper, Arduino IDE).
-Package lists it uses: `requirements/apt-system.txt`, `requirements/apt-ros.txt`.
+ONE command (Ubuntu 24.04) downloads this project into `~/rover_ws` and installs everything (ROS 2 Jazzy,
+Nav2, RTAB-Map, NVIDIA/CUDA, ZED SDK + wrapper, Arduino IDE, this rover's calibration):
 ```bash
-git clone https://github.com/Emmanuel310306/rover_ws.git ~/rover_ws && cd ~/rover_ws && ./install.sh
+bash <(wget -qO- https://raw.githubusercontent.com/Emmanuel310306/rover_ws/main/install.sh)
 ```
+Package lists it uses: `requirements/apt-system.txt`, `requirements/apt-ros.txt`.
 
 ## ALL run commands -> [COMMANDS.md](COMMANDS.md)
 The main commands (each SEPARATE, one at a time; every new terminal first `source ~/rover_ws/rover_env.sh`):

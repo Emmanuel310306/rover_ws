@@ -4,16 +4,25 @@
 #
 #  Needs: Ubuntu 24.04 (64-bit), internet, an NVIDIA GPU for the ZED 2 camera.
 #
-#      git clone https://github.com/Emmanuel310306/rover_ws.git ~/rover_ws
-#      cd ~/rover_ws
-#      ./install.sh                # everything (asks for your password)
-#      ./install.sh --no-zed       # simulation only (no NVIDIA / CUDA / ZED camera)
-#      ./install.sh --no-arduino   # skip the Arduino IDE
+#  ONE COMMAND (paste into a terminal, Ctrl+Alt+T) - downloads the whole project into ~/rover_ws
+#  and installs everything it needs:
+#
+#      bash <(wget -qO- https://raw.githubusercontent.com/Emmanuel310306/rover_ws/main/install.sh)
+#
+#  The same command on a laptop that already has ~/rover_ws: gets the newest version from GitHub
+#  (git pull) and installs / builds whatever is missing. Or, inside the project:
+#      cd ~/rover_ws && ./install.sh
+#
+#  Options (add them after either command):
+#      --no-zed       simulation only (no NVIDIA / CUDA / ZED camera)
+#      --no-arduino   skip the Arduino IDE
+#      --no-bashrc    don't load rover_env.sh automatically in every new terminal
 #
 #  Safe to run again: finished steps are skipped. If it says REBOOT, reboot and run it again.
 #
 #  Full list with versions: LIBRARIES.md   (package lists: requirements/*.txt)
 #  What it installs (versions used on the original laptop, 22-Dec-2026):
+#    0. the project itself (git clone into ~/rover_ws), when started with the one command
 #    1. basic tools (git, curl, zstd, ...)
 #    2. ROS 2 Jazzy desktop + Gazebo Harmonic + ros2_control
 #    3. Nav2, STVL, RTAB-Map, robot_localization, teleop, serial ...
@@ -24,20 +33,46 @@
 #    8. ZED ROS 2 wrapper v5.6.1, built in ~/zed_ws        [ZED]
 #    9. this workspace (~/rover_ws), built  + this rover's calibration files (calibration/)
 #   10. Arduino IDE 2.3.9 (AppImage in ~/Applications)
+#   11. ~/.bashrc loads rover_env.sh, so every new terminal is ready for the rover
 # =====================================================================================
 set -eo pipefail
 
-ZED=1; ARDUINO=1
+REPO_URL="${ROVER_REPO_URL:-https://github.com/Emmanuel310306/rover_ws.git}"
+WS="$(cd "$(dirname "${BASH_SOURCE[0]:-.}")" 2>/dev/null && pwd || true)"   # this repository (rover_ws)
+
+# ---- 0. started with the one command (straight from GitHub)? -> get the project first -------
+if [ ! -f "$WS/rover_env.sh" ] || [ ! -d "$WS/src/rover_navigation" ]; then
+  TARGET="$HOME/rover_ws"
+  echo ">>> 0/11  Download the rover project into $TARGET"
+  if [ "$(id -u)" = 0 ]; then echo "Run it as your normal user (without sudo)."; exit 1; fi
+  if ! command -v git >/dev/null 2>&1; then
+    echo "    installing git (asks for your password)"
+    sudo apt-get update && sudo apt-get install -y git
+  fi
+  if [ -d "$TARGET/.git" ]; then
+    echo "    $TARGET is already there -> getting the newest version (git pull)"
+    git -C "$TARGET" pull --ff-only \
+      || echo "    !! could not update $TARGET (your own changes there?) - installing it as it is"
+  elif [ -e "$TARGET" ]; then
+    echo "$TARGET exists but is not the rover project. Rename it, then run the command again:"
+    echo "    mv ~/rover_ws ~/rover_ws_old"; exit 1
+  else
+    git clone "$REPO_URL" "$TARGET"
+  fi
+  exec bash "$TARGET/install.sh" "$@"
+fi
+
+ZED=1; ARDUINO=1; BASHRC=1
 for a in "$@"; do
   case "$a" in
     --no-zed) ZED=0 ;;
     --no-arduino) ARDUINO=0 ;;
-    -h|--help) sed -n 2,30p "$0"; exit 0 ;;
+    --no-bashrc) BASHRC=0 ;;
+    -h|--help) sed -n '3,/^# =====/p' "$0" | sed '$d'; exit 0 ;;
     *) echo "unknown option $a (see ./install.sh --help)"; exit 1 ;;
   esac
 done
 
-WS="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"     # this repository (rover_ws)
 ZED_WS="$HOME/zed_ws"
 ZED_SDK_URL="https://download.stereolabs.com/zedsdk/5.6/cu12/ubuntu24"
 ZED_WRAPPER_TAG="v5.6.1"
@@ -51,7 +86,8 @@ step() { echo; echo "===========================================================
 ok()   { echo "    [ok] $*"; }
 reboot_needed() {
   echo; echo "#################################################################"
-  echo "#  REBOOT NOW (sudo reboot), then run ./install.sh again.       #"
+  echo "#  REBOOT NOW (sudo reboot), then run it again:                 #"
+  echo "#      cd ~/rover_ws && ./install.sh                              #"
   echo "#  $*"; echo "#################################################################"
   exit 0
 }
@@ -66,7 +102,7 @@ echo "Workspace: $WS     ZED camera: $([ $ZED = 1 ] && echo yes || echo no)"
 sudo -v      # ask for the password once at the start
 
 # ---- 1. basic tools ---------------------------------------------------------------------
-step "1/10  Basic tools"
+step "1/11  Basic tools"
 sudo apt-get update
 pkgs() { grep -v '^\s*#' "$WS/requirements/$1" | sed 's/#.*//' | tr -s ' \n' ' '; }
 # shellcheck disable=SC2046
@@ -74,7 +110,7 @@ sudo apt-get install -y $(pkgs apt-system.txt)
 ok "basic tools (requirements/apt-system.txt)"
 
 # ---- 2. ROS 2 Jazzy ---------------------------------------------------------------------
-step "2/10  ROS 2 Jazzy (desktop) + Gazebo Harmonic"
+step "2/11  ROS 2 Jazzy (desktop) + Gazebo Harmonic"
 if ! dpkg -s ros2-apt-source >/dev/null 2>&1 && [ ! -f /etc/apt/sources.list.d/ros2.list ] \
    && [ ! -f /etc/apt/sources.list.d/ros2.sources ]; then
   sudo add-apt-repository -y universe
@@ -89,7 +125,7 @@ sudo apt-get install -y ros-jazzy-desktop ros-dev-tools
 ok "ROS 2 Jazzy"
 
 # ---- 3. ROS packages used by the rover ------------------------------------------------
-step "3/10  Rover ROS packages (Gazebo, ros2_control, Nav2, RTAB-Map, STVL, EKF ...)"
+step "3/11  Rover ROS packages (Gazebo, ros2_control, Nav2, RTAB-Map, STVL, EKF ...)"
 # shellcheck disable=SC2046
 sudo apt-get install -y $(pkgs apt-ros.txt)
 # all ROS packages must be from the same release (mixed versions -> "undefined symbol" crashes)
@@ -97,7 +133,7 @@ sudo apt-get install --only-upgrade -y 'ros-jazzy-*'
 ok "rover packages (requirements/apt-ros.txt)"
 
 # ---- 4. rosdep + Arduino USB permission ------------------------------------------------
-step "4/10  rosdep + USB permission"
+step "4/11  rosdep + USB permission"
 [ -f /etc/ros/rosdep/sources.list.d/20-default.list ] || sudo rosdep init
 rosdep update
 if ! id -nG "$USER" | grep -qw dialout; then
@@ -110,7 +146,7 @@ source /opt/ros/jazzy/setup.bash
 
 if [ $ZED = 1 ]; then
   # ---- 5. NVIDIA driver ---------------------------------------------------------------
-  step "5/10  NVIDIA driver ($NVIDIA_DRIVER)"
+  step "5/11  NVIDIA driver ($NVIDIA_DRIVER)"
   if nvidia-smi >/dev/null 2>&1; then
     ok "driver running: $(nvidia-smi --query-gpu=name,driver_version --format=csv,noheader)"
   else
@@ -123,7 +159,7 @@ if [ $ZED = 1 ]; then
   fi
 
   # ---- 6. CUDA 12 ---------------------------------------------------------------------
-  step "6/10  CUDA 12 toolkit"
+  step "6/11  CUDA 12 toolkit"
   if [ -x /usr/local/cuda-12/bin/nvcc ] || ls -d /usr/local/cuda-12.* >/dev/null 2>&1; then
     ok "CUDA 12 already installed"
   else
@@ -136,7 +172,7 @@ if [ $ZED = 1 ]; then
   fi
 
   # ---- 7. ZED SDK ---------------------------------------------------------------------
-  step "7/10  ZED SDK 5.6 (CUDA 12)"
+  step "7/11  ZED SDK 5.6 (CUDA 12)"
   if [ -f /usr/local/zed/zed-config-version.cmake ]; then
     ok "ZED SDK $(grep -m1 -o '"[0-9.]*"' /usr/local/zed/zed-config-version.cmake) already installed"
   else
@@ -158,7 +194,7 @@ if [ $ZED = 1 ]; then
   done
 
   # ---- 8. ZED ROS 2 wrapper -----------------------------------------------------------
-  step "8/10  ZED ROS 2 wrapper $ZED_WRAPPER_TAG  (~/zed_ws, takes ~10-20 min)"
+  step "8/11  ZED ROS 2 wrapper $ZED_WRAPPER_TAG  (~/zed_ws, takes ~10-20 min)"
   if [ -f "$ZED_WS/install/zed_wrapper/share/zed_wrapper/package.xml" ]; then
     ok "already built in $ZED_WS"
   else
@@ -171,11 +207,11 @@ if [ $ZED = 1 ]; then
     ok "ZED wrapper"
   fi
 else
-  echo; echo ">>> 5-8/10  skipped (--no-zed): simulation only"
+  echo; echo ">>> 5-8/11  skipped (--no-zed): simulation only"
 fi
 
 # ---- 9. this workspace ----------------------------------------------------------------
-step "9/10  Build the rover workspace ($WS)"
+step "9/11  Build the rover workspace ($WS)"
 cd "$WS"
 rosdep install --from-paths src --ignore-src -r -y \
   --skip-keys "zed_wrapper zed_components zed_ros2" || true
@@ -191,18 +227,26 @@ else
   ok "camera mount calibration -> ~/rover_maps/camera_mount.yaml"
 fi
 # this rover's distance calibration (tape measure, calibrate_distance) - if it was copied into the repo
-if [ -f "$WS/calibration/wheel_scale.yaml" ]; then
-  if [ -f "$HOME/rover_maps/wheel_scale.yaml" ]; then
+REPO_W="$WS/calibration/wheel_scale.yaml"; HOME_W="$HOME/rover_maps/wheel_scale.yaml"
+if [ -f "$REPO_W" ]; then
+  if [ ! -f "$HOME_W" ]; then
+    cp "$REPO_W" "$HOME_W"
+    ok "distance calibration -> ~/rover_maps/wheel_scale.yaml ($(grep -m1 '^distance_scale' "$REPO_W"))"
+  elif cmp -s "$REPO_W" "$HOME_W"; then
     ok "distance calibration already in ~/rover_maps"
+  elif grep -q '^measured_by: tape' "$REPO_W" && ! grep -q '^measured_by: tape' "$HOME_W"; then
+    # the repo has the tape-measured value, this laptop only an older camera-measured one
+    cp "$HOME_W" "$HOME_W.bak"
+    cp "$REPO_W" "$HOME_W"
+    ok "tape-measured distance calibration -> ~/rover_maps/wheel_scale.yaml (old one kept as wheel_scale.yaml.bak)"
   else
-    cp "$WS/calibration/wheel_scale.yaml" "$HOME/rover_maps/wheel_scale.yaml"
-    ok "distance calibration -> ~/rover_maps/wheel_scale.yaml"
+    ok "kept this laptop's own ~/rover_maps/wheel_scale.yaml (calibration/README.md: how to share it)"
   fi
 fi
 
 # ---- 10. Arduino IDE -------------------------------------------------------------------
 if [ $ARDUINO = 1 ]; then
-  step "10/10  Arduino IDE $ARDUINO_VER"
+  step "10/11  Arduino IDE $ARDUINO_VER"
   APP="$HOME/Applications/arduino-ide_${ARDUINO_VER}_Linux_64bit.AppImage"
   if [ -f "$APP" ]; then
     ok "already in $APP"
@@ -214,17 +258,37 @@ if [ $ARDUINO = 1 ]; then
   fi
 fi
 
+# ---- 11. every new terminal ready for the rover -----------------------------------------
+if [ $BASHRC = 1 ]; then
+  step "11/11  Load the rover setup (rover_env.sh) in every new terminal"
+  if grep -qF "$WS/rover_env.sh" "$HOME/.bashrc" 2>/dev/null; then
+    ok "already in ~/.bashrc"
+  else
+    {
+      echo ""
+      echo "# excavation rover: every new terminal is ready (added by $WS/install.sh;"
+      echo "# delete these 3 lines to stop it - then type: source $WS/rover_env.sh)"
+      echo "[ -f \"$WS/install/setup.bash\" ] && source \"$WS/rover_env.sh\""
+    } >> "$HOME/.bashrc"
+    ok "added to ~/.bashrc (works in terminals opened from now on)"
+  fi
+fi
+
 # ---- done ------------------------------------------------------------------------------
+if [ $BASHRC = 1 ]; then TERM_HINT="New terminals are ready by themselves (~/.bashrc). In THIS one type once:"
+else TERM_HINT="In every new terminal first:"; fi
 cat <<EOF
 
 ==================================================================
-  DONE.  In every new terminal:   source $WS/rover_env.sh
+  DONE.  $TERM_HINT
+      source $WS/rover_env.sh
 
   Test the simulation:
       ros2 launch rover_navigation sim_nav.launch.py
   Test the camera (ZED 2 in a USB 3 port, NOT a hub):
       ros2 launch rover_navigation zed_handheld.launch.py
   Real rover (Arduino + ZED):
+      ros2 launch rover_navigation real_nav.launch.py tag_align:=true mission:=dig   # FULL automatic dig + dump
       ros2 launch rover_navigation real_nav.launch.py mission:=true     # navigation + your RViz points
       ros2 launch rover_navigation manual_drive.launch.py               # drive + actuator by hand
       ros2 run rover_navigation actuator extend                         # actuator by itself (retract)

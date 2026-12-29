@@ -1,6 +1,6 @@
 # ALL RUN COMMANDS - excavation rover (copy-paste)
 
-New laptop? First do [INSTALL.md](INSTALL.md) (one script installs everything).
+New laptop? ONE command installs everything - see [section 6](#6-new-laptop) / [INSTALL.md](INSTALL.md).
 Details: [VSLAM_GUIDE.md](VSLAM_GUIDE.md) (navigation, mission, camera) ·
 [HARDWARE_GUIDE.md](HARDWARE_GUIDE.md) (Arduino, wiring, actuator).
 
@@ -345,31 +345,16 @@ Only one package (faster): `colcon build --symlink-install --packages-select rov
 
 ---------------------------------------------------------------------------------------------------
 ## 6. New laptop
+ONE command (Ubuntu 24.04): downloads the project into `~/rover_ws` + installs everything.
+On a laptop that already has `~/rover_ws` it gets the newest version (git pull) and builds it.
 ```bash
-sudo apt update && sudo apt install -y git
+bash <(wget -qO- https://raw.githubusercontent.com/Emmanuel310306/rover_ws/main/install.sh)
 ```
-```bash
-git clone https://github.com/Emmanuel310306/rover_ws.git ~/rover_ws
-```
+If it says REBOOT: `sudo reboot`, then
 ```bash
 cd ~/rover_ws && ./install.sh
 ```
-REBOOT when it says so, then run `./install.sh` again. Full steps: [INSTALL.md](INSTALL.md).
-It also puts this rover's calibration files in place (`calibration/`).
-
-**Not in git** (too big): the stored camera maps in `~/rover_maps/` (~12 GB). Only needed for
-`stored_map:=...`. Copy them with a USB stick - on the OLD laptop (USB stick plugged in):
-```bash
-ls /media/$USER/
-```
-```bash
-rsync -a --info=progress2 ~/rover_maps/ /media/$USER/USB_NAME/rover_maps/
-```
-(`USB_NAME` = the name `ls` showed). On the NEW laptop:
-```bash
-rsync -a --info=progress2 /media/$USER/USB_NAME/rover_maps/ ~/rover_maps/
-```
-Only the last map (~0.6 GB) instead of all: copy `~/rover_maps/runs/run_20261224_145215/` the same way.
+Details: [INSTALL.md](INSTALL.md)
 
 ---------------------------------------------------------------------------------------------------
 ## 7. Problems

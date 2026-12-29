@@ -9,32 +9,59 @@ Everything this project needs is installed by **one script**: `install.sh`.
 * Internet (about 10 GB is downloaded) and 1-2 hours.
 
 ## Steps (copy-paste)
-**1.** Open a terminal (Ctrl+Alt+T) and download the project:
+**1.** Open a terminal (Ctrl+Alt+T) and paste this ONE command. It downloads the whole project
+into `~/rover_ws` and installs everything (it asks for your password once):
+```bash
+bash <(wget -qO- https://raw.githubusercontent.com/Emmanuel310306/rover_ws/main/install.sh)
+```
+No NVIDIA card / simulation only? Add `--no-zed` at the end:
+```bash
+bash <(wget -qO- https://raw.githubusercontent.com/Emmanuel310306/rover_ws/main/install.sh) --no-zed
+```
+
+**2.** If it stops with **REBOOT NOW** (after installing the NVIDIA driver):
+```bash
+sudo reboot
+```
+After the reboot, run this - finished steps are skipped:
+```bash
+cd ~/rover_ws && ./install.sh
+```
+
+**3.** When it prints **DONE**, reboot once more (so the Arduino USB permission is active).
+After that every new terminal is ready for the rover by itself.
+
+**Already have `~/rover_ws` on that laptop (an older copy)?** The same one command gets the newest
+version from GitHub (`git pull`) and builds it. Or by hand:
+```bash
+cd ~/rover_ws && git pull && ./install.sh
+```
+
+<details><summary>The same without the one command (step by step)</summary>
+
 ```bash
 sudo apt update && sudo apt install -y git
 ```
 ```bash
 git clone https://github.com/Emmanuel310306/rover_ws.git ~/rover_ws
 ```
-
-**2.** Run the installer (it asks for your password):
 ```bash
 cd ~/rover_ws && ./install.sh
 ```
+</details>
 
-**3.** If it stops with **REBOOT NOW** (after installing the NVIDIA driver):
-```bash
-sudo reboot
-```
-After the reboot, run the same command again - finished steps are skipped:
-```bash
-cd ~/rover_ws && ./install.sh
-```
-
-**4.** When it prints **DONE**, reboot once more (so the Arduino USB permission is active).
+### What comes from the original laptop
+| What | How it gets to the new laptop |
+|---|---|
+| All code, launch files, configs, Arduino sketches, maps of the arena walls, guides, team course | the project (GitHub) |
+| ROS 2, Gazebo, Nav2, RTAB-Map, NVIDIA driver, CUDA, ZED SDK + driver, Arduino IDE | downloaded by `install.sh` |
+| This rover's calibration: distance 1.104 (tape), camera mount (29-Dec), ZED 2 factory file | `calibration/` -> copied into place by `install.sh` |
+| Old recorded runs (`~/rover_maps/runs`, `sim_runs`, ~19 GB) | **not copied** (too big, not needed: every run makes a new map). Want them? Copy `~/rover_maps` with a USB drive |
+| Which dig point is next (`~/.ros/dig_progress.yaml`) | not copied: the new laptop starts at dig point 1. Continue: add `first_dig:=N` to the dig command |
 
 ## Check that it works
-Every new terminal first needs:
+New terminals load the rover setup by themselves (install.sh added it to `~/.bashrc`). If a
+terminal says `ros2: command not found`, type:
 ```bash
 source ~/rover_ws/rover_env.sh
 ```
