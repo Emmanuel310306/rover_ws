@@ -131,8 +131,8 @@ and **[HARDWARE_GUIDE.md](HARDWARE_GUIDE.md)** (Arduino Mega, BTS7960 drivers, e
 | `calibration/` | this rover's camera mount, wheel distance correction + ZED 2 factory calibration (install.sh puts them in place) |
 | `tags/` | the 4 start tags to print (A4 PDF) |
 
-Not in this repository: the ZED ROS 2 driver (build `stereolabs/zed-ros2-wrapper` v5.6.1 in `~/zed_ws`,
-needs the ZED SDK 5.6.1 + CUDA).
+Not in this repository: the ZED ROS 2 driver (`install.sh` builds `stereolabs/zed-ros2-wrapper` in `~/zed_ws`:
+v5.6.1 with ZED SDK 5.6 on RTX cards, 5.0.0 with ZED SDK 5.0 on GTX 10xx cards - the code works with both).
 
 ## Arena frame (= Gazebo world frame)
 Origin = inner arena corner at the Construction Zone, x along 9 m, y along 5 m, floor z = 0.

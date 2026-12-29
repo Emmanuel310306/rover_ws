@@ -63,7 +63,7 @@ def setup(context):
         with open(override, 'w') as f:
             f.write('# written by manual_drive.launch.py - picture only\n'
                     '/**:\n  ros__parameters:\n'
-                    '    general:\n      grab_frame_rate: 15\n'
+                    '    general:\n      grab_frame_rate: 15\n      pub_resolution: \'NATIVE\'\n'
                     "    depth:\n      depth_mode: 'NONE'\n"
                     '    pos_tracking:\n      pos_tracking_enabled: false\n')
         zed = get_package_share_directory('zed_wrapper')

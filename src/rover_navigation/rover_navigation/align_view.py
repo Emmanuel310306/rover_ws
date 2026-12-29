@@ -20,6 +20,7 @@ from std_msgs.msg import String
 from rover_navigation.arena_align import scrambled
 from rover_navigation.drive_camera import to_bgr
 from rover_navigation.tag_pose import TagSolver
+from rover_navigation import zed_names
 
 NAME = 'START ALIGNMENT - camera'
 GREEN, RED, WHITE, YELLOW = (0, 230, 0), (0, 0, 255), (255, 255, 255), (0, 220, 255)
@@ -36,7 +37,7 @@ class AlignView(Node):
             tags = os.path.join(get_package_share_directory('rover_navigation'), 'config', 'start_tags.yaml')
         self.solver = TagSolver(tags)
         self.img, self.t_img, self.status = None, None, 'waiting for the camera ...'
-        self.create_subscription(Image, g('image_topic', '/zed/zed_node/rgb/color/rect/image'),
+        self.create_subscription(Image, g('image_topic', zed_names.rgb_image()),
                                  self.on_image, QoSProfile(depth=1, reliability=qos_profile_sensor_data.reliability))
         self.create_subscription(String, '/arena_align/status', lambda m: setattr(self, 'status', m.data),
                                  QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))

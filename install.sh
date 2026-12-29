@@ -17,6 +17,12 @@
 #      --no-zed       simulation only (no NVIDIA / CUDA / ZED camera)
 #      --no-arduino   skip the Arduino IDE
 #      --no-bashrc    don't load rover_env.sh automatically in every new terminal
+#      --old-gpu / --new-gpu   force the graphics-card choice below (normally found by itself)
+#
+#  Graphics card (found by itself, both work with the same rover code):
+#    RTX 20xx / GTX 16xx and newer : NVIDIA driver 595 (open), CUDA 12.9, ZED SDK 5.6, ZED driver v5.6.1
+#    GTX 10xx and older (e.g. 1050): NVIDIA driver 580 (the last one for these cards), CUDA 12.6,
+#                                    ZED SDK 5.0 "TensorRT 8" (the last ZED SDK for them), ZED driver 5.0.0
 #
 #  Safe to run again: finished steps are skipped. If it says REBOOT, reboot and run it again.
 #
@@ -27,10 +33,10 @@
 #    2. ROS 2 Jazzy desktop + Gazebo Harmonic + ros2_control
 #    3. Nav2, STVL, RTAB-Map, robot_localization, teleop, serial ...
 #    4. rosdep + USB permission for the Arduino (group dialout)
-#    5. NVIDIA driver 595 (open)                           [ZED]
-#    6. CUDA 12 toolkit (12.9)                             [ZED]
-#    7. ZED SDK 5.6 (CUDA 12)                              [ZED]
-#    8. ZED ROS 2 wrapper v5.6.1, built in ~/zed_ws        [ZED]
+#    5. NVIDIA driver 595 open  (GTX 10xx: 580)            [ZED]
+#    6. CUDA 12 toolkit 12.9    (GTX 10xx: 12.6)           [ZED]
+#    7. ZED SDK 5.6             (GTX 10xx: 5.0 TensorRT 8) [ZED]
+#    8. ZED ROS 2 wrapper v5.6.1 (GTX 10xx: 5.0.0), built in ~/zed_ws   [ZED]
 #    9. this workspace (~/rover_ws), built  + this rover's calibration files (calibration/)
 #   10. Arduino IDE 2.3.9 (AppImage in ~/Applications)
 #   11. ~/.bashrc loads rover_env.sh, so every new terminal is ready for the rover
@@ -62,10 +68,12 @@ if [ ! -f "$WS/rover_env.sh" ] || [ ! -d "$WS/src/rover_navigation" ]; then
   exec bash "$TARGET/install.sh" "$@"
 fi
 
-ZED=1; ARDUINO=1; BASHRC=1
+ZED=1; ARDUINO=1; BASHRC=1; GPU=auto
 for a in "$@"; do
   case "$a" in
     --no-zed) ZED=0 ;;
+    --old-gpu) GPU=old ;;
+    --new-gpu) GPU=new ;;
     --no-arduino) ARDUINO=0 ;;
     --no-bashrc) BASHRC=0 ;;
     -h|--help) sed -n '3,/^# =====/p' "$0" | sed '$d'; exit 0 ;;
@@ -74,10 +82,38 @@ for a in "$@"; do
 done
 
 ZED_WS="$HOME/zed_ws"
-ZED_SDK_URL="https://download.stereolabs.com/zedsdk/5.6/cu12/ubuntu24"
-ZED_WRAPPER_TAG="v5.6.1"
-NVIDIA_DRIVER="595-open"
 ARDUINO_VER="2.3.9"
+
+# ---- graphics card -> which NVIDIA driver, CUDA, ZED SDK and ZED ROS 2 driver fit it -------
+# ZED SDK 5.6 needs "compute capability" 7.5+ (Turing: RTX 20xx / GTX 16xx and newer).
+# Older cards (Pascal GTX 10xx, e.g. GTX 1050 = 6.1) get the last versions made for them.
+gpu_is_old() {
+  local cc id
+  cc=$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null | head -1 | tr -d ' ')
+  if [[ "$cc" =~ ^[0-9]+\.[0-9]+$ ]]; then          # driver running: ask it
+    awk -v c="$cc" 'BEGIN { exit !(c + 0 < 7.5) }'; return
+  fi
+  # no driver yet: NVIDIA PCI device id - all chips before Turing (0x1e00) are older than 7.5
+  id=$(lspci -nn -d 10de: 2>/dev/null | grep -E '\[03(00|02)\]' | grep -oiE '10de:[0-9a-f]{4}' | head -1 | cut -d: -f2)
+  [ -n "$id" ] && [ $((16#$id)) -lt $((16#1e00)) ]
+}
+if [ "$GPU" = auto ]; then
+  if gpu_is_old; then GPU=old; else GPU=new; fi
+fi
+if [ "$GPU" = old ]; then
+  NVIDIA_DRIVER="580"            # last driver for GTX 9xx/10xx (no "open" variant for them)
+  CUDA_PKG="cuda-toolkit-12-6"; CUDA_DIR="/usr/local/cuda-12.6"; CUDA_NAME="CUDA 12.6"
+  ZED_SDK_VER="5.0"; ZED_SDK_URL="https://download.stereolabs.com/zedsdk/5.0/cu12_trt8/ubuntu24"
+  ZED_SDK_NAME="ZED SDK 5.0 (CUDA 12, TensorRT 8 - for GTX 10xx)"
+  ZED_WRAPPER_TAG="humble-v5.0.0"  # ZED ROS 2 driver 5.0 (works on Jazzy too)
+else
+  NVIDIA_DRIVER="595-open"
+  CUDA_PKG="cuda-toolkit-12"; CUDA_DIR="/usr/local/cuda-12"; CUDA_NAME="CUDA 12"
+  ZED_SDK_VER="5.6"; ZED_SDK_URL="https://download.stereolabs.com/zedsdk/5.6/cu12/ubuntu24"
+  ZED_SDK_NAME="ZED SDK 5.6 (CUDA 12)"
+  ZED_WRAPPER_TAG="v5.6.1"
+fi
+GPU_NAME=$(lspci -nn -d 10de: 2>/dev/null | grep -E '\[03(00|02)\]' | sed 's/.*NVIDIA Corporation //; s/ (rev.*//; s/ \[10de:[0-9a-fA-F]*\]//' | head -1)
 DL="$HOME/rover_install_downloads"
 mkdir -p "$DL"
 
@@ -99,6 +135,11 @@ if [ "$VERSION_ID" != "24.04" ]; then
 fi
 if [ "$(id -u)" = 0 ]; then echo "Run as your normal user (not sudo): ./install.sh"; exit 1; fi
 echo "Workspace: $WS     ZED camera: $([ $ZED = 1 ] && echo yes || echo no)"
+if [ $ZED = 1 ]; then
+  echo "Graphics card: ${GPU_NAME:-no NVIDIA card found}"
+  echo "  -> $([ $GPU = old ] && echo 'OLDER card (GTX 10xx): versions made for it' || echo 'RTX / newer card'):" \
+       "NVIDIA driver $NVIDIA_DRIVER, $CUDA_NAME, ZED SDK $ZED_SDK_VER, ZED ROS 2 driver $ZED_WRAPPER_TAG"
+fi
 sudo -v      # ask for the password once at the start
 
 # ---- 1. basic tools ---------------------------------------------------------------------
@@ -159,27 +200,31 @@ if [ $ZED = 1 ]; then
   fi
 
   # ---- 6. CUDA 12 ---------------------------------------------------------------------
-  step "6/11  CUDA 12 toolkit"
-  if [ -x /usr/local/cuda-12/bin/nvcc ] || ls -d /usr/local/cuda-12.* >/dev/null 2>&1; then
-    ok "CUDA 12 already installed"
+  step "6/11  $CUDA_NAME toolkit"
+  # any CUDA 12.x is fine for the ZED SDK (it needs CUDA 12, not one exact 12.x)
+  if [ -x "$CUDA_DIR/bin/nvcc" ] || ls -d /usr/local/cuda-12.* >/dev/null 2>&1; then
+    ok "CUDA 12 already installed ($(ls -d /usr/local/cuda-12.* 2>/dev/null | xargs -n1 basename | tr '\n' ' '))"
   else
     wget -q -O "$DL/cuda-keyring.deb" \
       https://developer.download.nvidia.com/compute/cuda/repos/ubuntu2404/x86_64/cuda-keyring_1.1-1_all.deb
     sudo dpkg -i "$DL/cuda-keyring.deb"
     sudo apt-get update
-    sudo apt-get install -y cuda-toolkit-12
-    ok "CUDA 12"
+    sudo apt-get install -y "$CUDA_PKG"
+    ok "$CUDA_NAME"
   fi
 
   # ---- 7. ZED SDK ---------------------------------------------------------------------
-  step "7/11  ZED SDK 5.6 (CUDA 12)"
-  if [ -f /usr/local/zed/zed-config-version.cmake ]; then
+  step "7/11  $ZED_SDK_NAME"
+  HAVE_SDK=$(grep -m1 -oE '"[0-9]+\.[0-9]+' /usr/local/zed/zed-config-version.cmake 2>/dev/null | tr -d '"' || true)
+  if [ "$HAVE_SDK" = "$ZED_SDK_VER" ]; then
     ok "ZED SDK $(grep -m1 -o '"[0-9.]*"' /usr/local/zed/zed-config-version.cmake) already installed"
   else
-    wget -O "$DL/ZED_SDK.zstd.run" "$ZED_SDK_URL"
-    chmod +x "$DL/ZED_SDK.zstd.run"
-    "$DL/ZED_SDK.zstd.run" -- silent skip_python skip_drivers
-    ok "ZED SDK"
+    [ -n "$HAVE_SDK" ] && echo "    ZED SDK $HAVE_SDK is installed, but this graphics card needs $ZED_SDK_VER -> replacing it"
+    RUN="$DL/ZED_SDK_${ZED_SDK_VER}_${GPU}.zstd.run"
+    wget -O "$RUN" "$ZED_SDK_URL"
+    chmod +x "$RUN"
+    "$RUN" -- silent skip_python skip_drivers
+    ok "$ZED_SDK_NAME"
   fi
   # this rover's ZED 2 factory calibration (otherwise downloaded at the first start - needs internet)
   for f in "$WS"/calibration/zed/*.conf; do
@@ -195,9 +240,17 @@ if [ $ZED = 1 ]; then
 
   # ---- 8. ZED ROS 2 wrapper -----------------------------------------------------------
   step "8/11  ZED ROS 2 wrapper $ZED_WRAPPER_TAG  (~/zed_ws, takes ~10-20 min)"
-  if [ -f "$ZED_WS/install/zed_wrapper/share/zed_wrapper/package.xml" ]; then
+  WR_SRC="$ZED_WS/src/zed-ros2-wrapper"
+  HAVE_TAG=$(git -C "$WR_SRC" describe --tags --exact-match 2>/dev/null || true)
+  if [ -f "$ZED_WS/install/zed_wrapper/share/zed_wrapper/package.xml" ] && [ "$HAVE_TAG" = "$ZED_WRAPPER_TAG" ]; then
     ok "already built in $ZED_WS"
   else
+    if [ -d "$WR_SRC" ] && [ "$HAVE_TAG" != "$ZED_WRAPPER_TAG" ]; then
+      # another version is there (does not fit this graphics card / ZED SDK): keep it aside
+      OLD_ZED_WS="${ZED_WS}.old_${HAVE_TAG:-unknown}_$(date +%Y%m%d_%H%M%S)"
+      mv "$ZED_WS" "$OLD_ZED_WS"
+      echo "    ZED wrapper ${HAVE_TAG:-(unknown version)} moved to $OLD_ZED_WS (delete it later if all works)"
+    fi
     mkdir -p "$ZED_WS/src"
     [ -d "$ZED_WS/src/zed-ros2-wrapper" ] || git clone --depth 1 --branch "$ZED_WRAPPER_TAG" \
         https://github.com/stereolabs/zed-ros2-wrapper.git "$ZED_WS/src/zed-ros2-wrapper"

@@ -16,7 +16,7 @@ same ROS 2 Jazzy / Ubuntu 24.04 repositories work too.
 |---|---|---|
 | Ubuntu | **24.04 LTS** (64-bit), kernel 7.0.0-44 | everything (ROS 2 Jazzy runs only on 24.04) |
 | Python | 3.12.3 (Ubuntu's own) | all rover programs |
-| NVIDIA GPU | RTX 2050 (any CUDA-capable NVIDIA GPU) | ZED 2 depth + tracking |
+| NVIDIA GPU | RTX 2050 (original laptop); GTX 10xx works too (see below) | ZED 2 depth + tracking |
 | USB 3 port | - | ZED 2 camera (must NOT be on a USB 2 hub) |
 
 ## 2. ROS 2 and robot packages (apt, ROS 2 repository)
@@ -59,6 +59,19 @@ No `pip install` is needed: every Python module comes from apt.
 | CUDA toolkit | **12.9** (cuda-toolkit-12, 12.9.2) | NVIDIA apt repo (cuda-keyring) |
 | ZED SDK | **5.6.1**, CUDA 12.8 build, TensorRT 10.9 | `ZED_SDK_Ubuntu24_cuda12.8_tensorrt10.9_v5.6.1.zstd.run` from https://download.stereolabs.com/zedsdk/5.6/cu12/ubuntu24, run with `-- silent skip_python skip_drivers` |
 | ZED ROS 2 wrapper | **v5.6.1** | `git clone --branch v5.6.1 https://github.com/stereolabs/zed-ros2-wrapper` into `~/zed_ws/src`, `colcon build --symlink-install --cmake-args=-DCMAKE_BUILD_TYPE=Release` |
+
+**GTX 10xx laptops** (e.g. GTX 1050, "compute capability" below 7.5 - ZED SDK 5.6 does not support them).
+`install.sh` finds the card by itself and installs instead:
+
+| Part | Version | Source |
+|---|---|---|
+| NVIDIA driver | **580** (the last branch for GTX 9xx/10xx; no "open" variant) | `ubuntu-drivers install nvidia:580` |
+| CUDA toolkit | **12.6** (cuda-toolkit-12-6) | NVIDIA apt repo |
+| ZED SDK | **5.0.7**, CUDA 12.6 build, **TensorRT 8.6** (the last ZED SDK for these cards) | `ZED_SDK_Ubuntu24_cuda12.6_tensorrt8.6_v5.0.7.zstd.run` from https://download.stereolabs.com/zedsdk/5.0/cu12_trt8/ubuntu24 |
+| ZED ROS 2 wrapper | **humble-v5.0.0** (builds on Jazzy too) | `git clone --branch humble-v5.0.0 https://github.com/stereolabs/zed-ros2-wrapper` |
+
+The ZED driver 5.0 names the colour picture `rgb/image_rect_color` (5.1+: `rgb/color/rect/image`);
+`rover_navigation/zed_names.py` picks the right name, so the rover code is the same on both laptops.
 
 The ZED SDK and the wrapper are NOT stored in this repository (1.5 GB installer, Stereolabs licence,
 own git repository): `install.sh` downloads the exact versions above.

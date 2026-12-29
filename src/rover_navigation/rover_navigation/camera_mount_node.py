@@ -26,6 +26,7 @@ from tf2_ros import Buffer, StaticTransformBroadcaster, TransformListener
 from rover_navigation.camera_calibrate import fit_floor_plane, floor_check, mount_from_floor
 from rover_navigation.camera_mount import DEFAULTS, save_mount
 from rover_navigation.pit_detector import quat_to_matrix
+from rover_navigation import zed_names
 
 
 def depth_to_points(img, info, step=6, max_depth=4.0):
@@ -78,7 +79,7 @@ class CameraMount(Node):
         self.info = None
         self.pts = []
         self.subs = [
-            self.create_subscription(CameraInfo, g('camera_info_topic', '/zed/zed_node/rgb/color/rect/camera_info'),
+            self.create_subscription(CameraInfo, g('camera_info_topic', zed_names.rgb_info()),
                                      lambda m: setattr(self, 'info', m), qos_profile_sensor_data),
             self.create_subscription(Image, g('depth_topic', '/zed/zed_node/depth/depth_registered'),
                                      self.on_depth, qos_profile_sensor_data)]

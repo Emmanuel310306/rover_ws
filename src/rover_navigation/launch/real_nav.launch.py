@@ -104,6 +104,7 @@ from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import Command, LaunchConfiguration
 from launch_ros.actions import Node
+from rover_navigation import zed_names
 from launch_ros.parameter_descriptions import ParameterValue
 
 from rover_navigation import stored_map
@@ -154,6 +155,7 @@ def setup(context):
   ros__parameters:
     general:
       grab_frame_rate: 15            # half load: camera position (TF) must not lag
+      pub_resolution: 'NATIVE'       # full-size pictures (ZED driver 5.0 default: half size)
     pos_tracking:
       # the ZED's own odometry frame is 'zed_odom' (starts at the camera); a fixed link
       # odom -> zed_odom = camera mount puts the rover centre exactly at the start point
@@ -294,7 +296,7 @@ def setup(context):
                      'wait_for_align': tag_align,
                      'calibrated_before': os.path.isfile(MOUNT_FILE),
                      'depth_topic': Z + 'depth/depth_registered',
-                     'camera_info_topic': Z + 'rgb/color/rect/camera_info'}])
+                     'camera_info_topic': zed_names.rgb_info(Z)}])
     print('[real_nav] camera tilt + height: ' + ('MEASURED from the floor at the start (keep the '
           'floor in front of the camera clear)' if auto_cal else 'saved / given values'))
 
@@ -305,9 +307,9 @@ def setup(context):
         'new_map': 'true' if new_map else 'false', 'database': database,
         'localization': 'true' if stored else 'false',
         'grid_3d': 'true',     # keep a COLOURED 3-D map (/cloud_map) - stays, does not fade
-        'rgb_topic': Z + 'rgb/color/rect/image',
+        'rgb_topic': zed_names.rgb_image(Z),
         'depth_topic': Z + 'depth/depth_registered',
-        'camera_info_topic': Z + 'rgb/color/rect/camera_info'})
+        'camera_info_topic': zed_names.rgb_info(Z)})
     nav_action = inc(os.path.join(nav, 'launch', 'navigation.launch.py'),
                      {'use_sim_time': 'false', 'map': lc('map'), 'params_file': nav_params_file})
     mission_actions = [TimerAction(period=12.0, actions=[Node(
@@ -364,8 +366,8 @@ def setup(context):
                      output='screen', parameters=[{
                          'map_origin': [float(sx), float(sy), float(syaw)], 'tags_file': tags_file,
                          'max_turn_cmd': MAX_TURN, 'result_file': ALIGN_RESULT,
-                         'image_topic': Z + 'rgb/color/rect/image',
-                         'camera_info_topic': Z + 'rgb/color/rect/camera_info',
+                         'image_topic': zed_names.rgb_image(Z),
+                         'camera_info_topic': zed_names.rgb_info(Z),
                          'odom_topic': Z + 'odom', 'imu_topic': Z + 'imu/data',
                          'wheel_odom_topic': '/wheel/odom'}])
         aligned = []
@@ -380,7 +382,7 @@ def setup(context):
                 TimerAction(period=60.0, actions=[OpaqueFunction(function=lambda ctx: start_rest())])]
         view = [Node(package='rover_navigation', executable='align_view', output='log',
                      parameters=[{'tags_file': tags_file,
-                                  'image_topic': Z + 'rgb/color/rect/image'}])] \
+                                  'image_topic': zed_names.rgb_image(Z)}])] \
             if lc('camera_window') == 'true' else []
         first = view + [align, RegisterEventHandler(OnProcessIO(
             target_action=align, on_stdout=on_align, on_stderr=on_align))]
@@ -422,7 +424,7 @@ def setup(context):
         RegisterEventHandler(OnProcessIO(target_action=mount_node, on_stdout=on_mount_output,
                                          on_stderr=on_mount_output)),
         Node(package='rviz2', executable='rviz2', output='log',
-             arguments=['-d', os.path.join(nav, 'rviz', 'nav_real.rviz')],
+             arguments=['-d', zed_names.rviz_config(os.path.join(nav, 'rviz', 'nav_real.rviz'))],
              condition=IfCondition(LaunchConfiguration('rviz'))),
         # small window with 2 sliders: driving / turning speed, changed live (also in the mission)
         Node(package='rover_navigation', executable='speed_window', output='log',

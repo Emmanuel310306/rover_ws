@@ -23,6 +23,7 @@ from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
+from rover_navigation import zed_names
 
 Z = '/zed/zed_node/'
 
@@ -54,12 +55,12 @@ def generate_launch_description():
             'max_obstacle_height': '0',          # keep everything (ceiling, shelves, ...)
             'new_map': LaunchConfiguration('new_map'),
             'database': LaunchConfiguration('database'),
-            'rgb_topic': Z + 'rgb/color/rect/image',
+            'rgb_topic': zed_names.rgb_image(Z),
             'depth_topic': Z + 'depth/depth_registered',
-            'camera_info_topic': Z + 'rgb/color/rect/camera_info',
+            'camera_info_topic': zed_names.rgb_info(Z),
         })]),
 
         Node(package='rviz2', executable='rviz2', output='log',
-             arguments=['-d', os.path.join(nav, 'rviz', 'zed_handheld.rviz')],
+             arguments=['-d', zed_names.rviz_config(os.path.join(nav, 'rviz', 'zed_handheld.rviz'))],
              condition=IfCondition(LaunchConfiguration('rviz'))),
     ])

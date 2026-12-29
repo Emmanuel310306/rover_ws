@@ -5,7 +5,10 @@ Everything this project needs is installed by **one script**: `install.sh`.
 ## What you need
 * Laptop with **Ubuntu 24.04** (64-bit). ROS 2 Jazzy only runs on 24.04.
 * **NVIDIA graphics card** (the ZED 2 camera needs it). No NVIDIA? You can still run the
-  simulation: use `./install.sh --no-zed`.
+  simulation: add `--no-zed`.
+* **Any NVIDIA card from the GTX 10xx series on** (GTX 1050, 1060, ..., GTX 16xx, RTX ...). The installer
+  looks at the card and picks the versions that fit it (table at the end). A GTX 10xx gets the
+  last versions NVIDIA and Stereolabs made for it - the rover code works with both.
 * Internet (about 10 GB is downloaded) and 1-2 hours.
 
 ## Steps (copy-paste)
@@ -88,13 +91,26 @@ No extra Arduino libraries are needed.
 |---|---|
 | ROS 2 | Jazzy (desktop) + Gazebo Harmonic, ros2_control |
 | Navigation | Nav2, Spatio-Temporal Voxel Layer, RTAB-Map, robot_localization |
-| NVIDIA driver | 595 (open) |
-| CUDA | 12 (12.9) |
-| ZED SDK | 5.6.1 (CUDA 12, TensorRT 10.9) |
-| ZED ROS 2 wrapper | v5.6.1, built in `~/zed_ws` |
+| NVIDIA driver | 595 (open) - **GTX 10xx: 580** (the last driver for these cards) |
+| CUDA | 12 (12.9) - **GTX 10xx: 12.6** |
+| ZED SDK | 5.6.1 (CUDA 12, TensorRT 10.9) - **GTX 10xx: 5.0.7** (CUDA 12, TensorRT 8: the last ZED SDK for them) |
+| ZED ROS 2 wrapper | v5.6.1, built in `~/zed_ws` - **GTX 10xx: 5.0.0** (`humble-v5.0.0`, also for Jazzy) |
 | Arduino IDE | 2.3.9 |
 
-Options: `./install.sh --no-zed` (simulation only), `./install.sh --no-arduino`.
+Options: `./install.sh --no-zed` (simulation only), `./install.sh --no-arduino`, `--no-bashrc`,
+`--old-gpu` / `--new-gpu` (force the graphics-card choice; normally not needed).
+
+### GTX 10xx laptop (e.g. GTX 1050) - good to know
+* The ZED 2 then runs with the ZED SDK 5.0. Its driver names the colour picture
+  `/zed/zed_node/rgb/image_rect_color` (newer: `/zed/zed_node/rgb/color/rect/image`). The rover code
+  finds out by itself (`rover_navigation/zed_names.py`); check with
+  `python3 -m rover_navigation.zed_names`.
+* Its camera tracking is the classic one (GEN_1; the RTX laptop uses GEN_3) - the rover only takes the
+  turning from it, the distance comes from the wheels.
+* **The very first camera start takes long** (5-15 min): the ZED SDK prepares its depth AI for this
+  card once. Do it before the first rover run: `ros2 launch rover_navigation zed_handheld.launch.py`
+  and wait until RViz shows the camera picture + depth.
+* A GTX 1050 is slower than the RTX 2050: if the camera picture lags, close other programs (Chrome, ...).
 
 ## All run commands: [COMMANDS.md](COMMANDS.md)
 
@@ -103,7 +119,7 @@ Options: `./install.sh --no-zed` (simulation only), `./install.sh --no-arduino`.
   ZED 2 factory calibration -> `/usr/local/zed/settings/` (so the camera also works offline).
 
 ## Not copied by git
-* **Saved camera maps** (`~/rover_maps/`, ~12 GB of `.db` files). Only needed for
+* **Saved camera maps** (`~/rover_maps/`, ~19 GB of `.db` files). Only needed for
   `stored_map:=...`. Copy that folder with a USB stick - commands in [COMMANDS.md](COMMANDS.md)
   section 6.
 * Arduino board settings are not needed: the firmware is in `firmware/`. Upload `rover_base.ino`

@@ -25,6 +25,8 @@ from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
 from launch_ros.parameter_descriptions import ParameterValue
 
+from rover_navigation import zed_names
+
 
 def generate_launch_description():
     nav = get_package_share_directory('rover_navigation')
@@ -86,7 +88,7 @@ def generate_launch_description():
              parameters=[{'decimation': 2, 'voxel_size': 0.05, 'max_depth': 4.5,
                           'approx_sync': True}],
              remappings=[('depth/image', '/zed/zed_node/depth/depth_registered'),
-                         ('depth/camera_info', '/zed/zed_node/rgb/color/rect/camera_info'),
+                         ('depth/camera_info', zed_names.rgb_info()),
                          ('cloud', '/camera/cloud')]),
 
         # 2. floor removal by SHAPE: level surfaces with upward normals = ground, rest = obstacles.
@@ -120,6 +122,6 @@ def generate_launch_description():
         ]),
 
         Node(package='rviz2', executable='rviz2', output='log',
-             arguments=['-d', os.path.join(nav, 'rviz', 'zed_obstacles.rviz')],
+             arguments=['-d', zed_names.rviz_config(os.path.join(nav, 'rviz', 'zed_obstacles.rviz'))],
              condition=IfCondition(LaunchConfiguration('rviz'))),
     ])

@@ -354,7 +354,28 @@ If it says REBOOT: `sudo reboot`, then
 ```bash
 cd ~/rover_ws && ./install.sh
 ```
-Details: [INSTALL.md](INSTALL.md)
+Details: [INSTALL.md](INSTALL.md). It also puts this rover's calibration files in place (`calibration/`).
+
+**Graphics card**: found by itself. RTX 20xx and newer -> ZED SDK 5.6. **GTX 10xx (e.g. GTX 1050)**
+-> NVIDIA driver 580 + ZED SDK 5.0 + ZED driver 5.0 (the newest ones that still support it). The rover
+code works with both. Check which ZED driver a laptop has (and its picture topic):
+```bash
+python3 -m rover_navigation.zed_names
+```
+
+**Not in git** (too big): the stored camera maps in `~/rover_maps/` (~19 GB). Only needed for
+`stored_map:=...`. Copy them with a USB stick - on the OLD laptop (USB stick plugged in):
+```bash
+ls /media/$USER/
+```
+```bash
+rsync -a --info=progress2 ~/rover_maps/ /media/$USER/USB_NAME/rover_maps/
+```
+(`USB_NAME` = the name `ls` showed). On the NEW laptop:
+```bash
+rsync -a --info=progress2 /media/$USER/USB_NAME/rover_maps/ ~/rover_maps/
+```
+Only the last map instead of all: copy the newest folder in `~/rover_maps/runs/` the same way.
 
 ---------------------------------------------------------------------------------------------------
 ## 7. Problems

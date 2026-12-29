@@ -5,3 +5,4 @@
   ros__parameters:
     general:
       grab_frame_rate: 15
+      pub_resolution: 'NATIVE'   # full-size pictures (ZED driver 5.0 default: half size)

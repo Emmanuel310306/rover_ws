@@ -61,6 +61,7 @@ from tf2_ros import Buffer, TransformListener
 
 from rover_navigation.pit_detector import quat_to_matrix
 from rover_navigation.tag_pose import TagSolver, matrix, rot, wrap
+from rover_navigation import zed_names
 
 RCLError = rclpy_implementation.RCLError
 RESULT = os.path.expanduser('~/.ros/arena_start.yaml')
@@ -148,9 +149,9 @@ class ArenaAlign(Node):
         self.status = self.create_publisher(String, '/arena_align/status', latched)
         self.pose = self.create_publisher(PoseWithCovarianceStamped, '/arena_align/pose', latched)
         newest = QoSProfile(depth=1, reliability=qos_profile_sensor_data.reliability)
-        self.create_subscription(Image, g('image_topic', '/zed/zed_node/rgb/color/rect/image'),
+        self.create_subscription(Image, g('image_topic', zed_names.rgb_image()),
                                  lambda m: setattr(self, 'img', m), newest)
-        self.create_subscription(CameraInfo, g('camera_info_topic', '/zed/zed_node/rgb/color/rect/camera_info'),
+        self.create_subscription(CameraInfo, g('camera_info_topic', zed_names.rgb_info()),
                                  lambda m: setattr(self, 'info', m), newest)
         self.create_subscription(Odometry, g('odom_topic', '/zed/zed_node/odom'),
                                  self.on_odom, qos_profile_sensor_data)

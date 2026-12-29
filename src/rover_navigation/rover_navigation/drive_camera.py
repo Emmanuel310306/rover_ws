@@ -36,6 +36,7 @@ from rclpy.qos import qos_profile_sensor_data
 from rclpy.signals import SignalHandlerOptions
 from sensor_msgs.msg import Image
 from std_msgs.msg import Float32, String
+from rover_navigation import zed_names
 
 MAX_SPEED, MAX_TURN = 0.74, 2.8          # m/s, rad/s = motors flat out (set_speed.py)
 KEYS = {'Up': 'fwd', 'w': 'fwd', 'W': 'fwd', 'Down': 'back', 's': 'back', 'S': 'back',
@@ -66,7 +67,7 @@ class DriveCamera(Node):
         self.accel, self.turn_accel = float(g('accel', 1.0)), float(g('turn_accel', 4.0))
         self.pub = self.create_publisher(TwistStamped, g('cmd_topic',
                                                          '/diff_drive_controller/cmd_vel'), 10)
-        self.create_subscription(Image, g('image_topic', '/zed/zed_node/rgb/color/rect/image'),
+        self.create_subscription(Image, g('image_topic', zed_names.rgb_image()),
                                  self.on_image, qos_profile_sensor_data)
         self.img, self.img_time = None, 0.0
         self.held = set()
